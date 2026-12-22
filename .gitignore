@@ -5,6 +5,8 @@ coverage/
 *.log
 .env*
 .dev.vars*
+.kv-namespace-id
+wrangler.local.jsonc
 *.pem
 *.jks
 *.keystore
