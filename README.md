@@ -22,7 +22,17 @@ MUSE_WRITE_KEY=（32文字以上、ほかと違うもの）
 READ_KEY=（32文字以上、ほかと違うもの）
 ```
 
-送る形（値は例）:
+### デプロイ
+
+1. KV の ID だけを `worker/.kv-namespace-id` に書く（Git に入らない）
+2. `npm run deploy`
+3. 初回は `wrangler secret put` で3本の鍵を入れる。入れるまで Worker は 503 を返す
+
+`wrangler.jsonc` の KV の ID は仮の値で、`wrangler deploy` を直接使うと失敗する。実 ID を公開リポに入れないため。
+
+### 送る形
+
+値は例:
 
 ```jsonc
 // POST /v1/pc

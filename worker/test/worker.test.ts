@@ -1,6 +1,8 @@
 import { env as rawEnv, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "../src/index";
+import { parseMuse, parsePc } from "../src/validate";
+import config from "../wrangler.jsonc?raw";
 
 const env = rawEnv as unknown as Required<Env>;
 const NOW = Date.parse("2030-01-10T00:00:00Z");
@@ -74,7 +76,10 @@ describe("鍵", () => {
 
   it.each([
     ["鍵がない", { READ_KEY: undefined }],
-    ["鍵が短い", { READ_KEY: "short" }],
+    ["鍵が空", { READ_KEY: "" }],
+    ["鍵が31文字", { READ_KEY: "r".repeat(31) }],
+    ["鍵の末尾に改行", { READ_KEY: "r".repeat(40) + "\n" }],
+    ["鍵の途中に空白", { READ_KEY: "r".repeat(20) + " " + "r".repeat(20) }],
     ["同じ鍵の使い回し", { READ_KEY: env.PC_WRITE_KEY }],
   ])("設定の誤り（%s）では動かない", async (_name, over) => {
     const broken = { ...env, ...over } as Env;
@@ -83,6 +88,14 @@ describe("鍵", () => {
 });
 
 describe("要求の形", () => {
+  it("本文は 4096 バイトまで。文字数ではなくバイトで数える", async () => {
+    const text = JSON.stringify(muse());
+    const pad = (n: number) => text + " ".repeat(n - text.length);
+    expect((await postMuse(pad(4097))).status).toBe(413);
+    expect((await postMuse(JSON.stringify("あ".repeat(1400)))).status).toBe(413);
+    expect((await postMuse(pad(4096))).status).toBe(200);
+  });
+
   it("知らない道とメソッドを断る", async () => {
     expect((await send("/", { key: env.PC_WRITE_KEY, body: pc() })).status).toBe(404);
     expect((await send("/constructor", { key: env.PC_WRITE_KEY, body: pc() })).status).toBe(404);
@@ -199,6 +212,49 @@ describe("Muse の値", () => {
     expect((await postMuse(body)).status).toBe(422);
     expect((await read()).muse.used).toBe(30);
   });
+});
+
+describe("直せるエラー", () => {
+  it.each<[string, () => Promise<Response>, string]>([
+    ["muse の未知の項目", () => postMuse({ ...muse(), resetAt: "secretvalue" }), "body: has an unknown field (allowed: v, used, resetsAt, extraTokensLeft, extraUsed)"],
+    ["muse のリセット", () => postMuse(muse({ resetsAt: at(8 * DAY) })), "resetsAt: must be within 168 hours after now"],
+    ["追加トークン", () => postMuse(muse({ extraTokensLeft: -1 })), "extraTokensLeft: must be a whole number from 0 to 1000000000000"],
+    ["使用率", () => postMuse(muse({ used: 101 })), "used: must be a number from 0 to 100"],
+    ["枠の名前", () => postPc(pc({ grok: { ...grok(), windows: [{ id: "secretvalue", used: 1, resetsAt: null }] } })), "services.grok.windows[0].id: must be one of: weekly"],
+  ])("%s", async (_name, post, error) => {
+    const response = await post();
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error });
+  });
+});
+
+describe("受け取れる形", () => {
+  it.each(["2030-01-12T00:00:00.123456Z", "2030-01-12T09:00:00.1234+09:00", "2030-01-12T00:00:00.123456789Z"])(
+    "小数秒が4桁以上の時刻 %s", async (resetsAt) => {
+      expect((await postMuse(muse({ resetsAt }))).status).toBe(200);
+      expect((await read()).muse.resetsAt).toBe(at(2 * DAY + 123));
+    });
+
+  it("pc と muse は互いに上書きしない。neon も受け取る", async () => {
+    await postPc(pc({ neon: claude(15) }));
+    await postMuse(muse({ extraUsed: null }));
+    vi.setSystemTime(NOW + 15 * MINUTE);
+    await postPc(pc({ neon: claude(25, at(14 * MINUTE)) }));
+    const saved = await read();
+    expect(saved.pc.services.neon.windows[0].used).toBe(25);
+    expect(saved.muse).toMatchObject({ used: 30, extraTokensLeft: 1_000_000, extraUsed: null });
+  });
+
+  it.each([NaN, Infinity, -Infinity])("%s は断る", (used) => {
+    expect(() => parseMuse(muse({ used }), NOW)).toThrow("used:");
+    expect(() => parseMuse(muse({ extraTokensLeft: used }), NOW)).toThrow("extraTokensLeft:");
+    expect(() => parsePc(pc({ claude: claude(used) }), NOW)).toThrow("used:");
+  });
+});
+
+it("公開する設定ファイルに KV の実 ID を入れない", () => {
+  expect(config).toContain('"id": "SET_BY_DEPLOY_SCRIPT"');
+  expect(config).not.toMatch(/[0-9a-f]{32}|account_id/);
 });
 
 describe("書き込み回数の歯止め", () => {

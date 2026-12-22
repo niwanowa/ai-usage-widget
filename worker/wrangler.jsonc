@@ -7,6 +7,7 @@
   "preview_urls": false,
   // リクエストの記録を残さない
   "observability": { "enabled": false },
-  // 保存先の ID は公開リポに書かない
-  "kv_namespaces": [{ "binding": "USAGE" }]
+  // 実 ID は公開リポに書かない。ID を省くと wrangler がここへ実 ID を書き戻すので、
+  // 仮の値を置く。本番へは npm run deploy で出す
+  "kv_namespaces": [{ "binding": "USAGE", "id": "SET_BY_DEPLOY_SCRIPT" }]
 }

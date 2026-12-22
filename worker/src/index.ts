@@ -20,6 +20,9 @@ const MIN_KEY_LENGTH = 32;
 /** 鍵が漏れたり送り側が壊れたりしても、KV 無料枠の書き込み回数を使い切りにくくする */
 const MIN_INTERVAL_MS = { pc: 5 * 60_000, muse: 10 * 60_000 };
 
+/** 別の拠点での書き込みが見えるまでの遅れを、KV で選べる最短（秒）にする */
+const KV_READ = { type: "json", cacheTtl: 30 } as const;
+
 const ROUTES = {
   "/v1/pc": { method: "POST", key: "PC_WRITE_KEY", handle: savePc },
   "/v1/muse": { method: "POST", key: "MUSE_WRITE_KEY", handle: saveMuse },
@@ -49,8 +52,8 @@ async function sameSecret(a: string, b: string): Promise<boolean> {
 
 async function authorize(request: Request, env: Env, keyName: "PC_WRITE_KEY" | "MUSE_WRITE_KEY" | "READ_KEY") {
   const keys = [env.PC_WRITE_KEY, env.MUSE_WRITE_KEY, env.READ_KEY];
-  // 設定もれや同じ鍵の使い回しでは、権限の分離が崩れるので動かさない
-  if (keys.some((key) => !key || key.length < MIN_KEY_LENGTH) || new Set(keys).size !== keys.length) {
+  // 設定もれ・貼り付け時の空白・同じ鍵の使い回しがあれば動かさない
+  if (keys.some((key) => !key || key.length < MIN_KEY_LENGTH || /\s/.test(key)) || new Set(keys).size !== keys.length) {
     throw new HttpError(503, "unavailable");
   }
   const given = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
@@ -87,7 +90,7 @@ function checkInterval(previous: { receivedAt: string } | null, now: number, int
 async function savePc(request: Request, env: Env): Promise<Response> {
   const now = Date.now();
   const incoming = parsePc(await readBody(request), now);
-  const previous = await env.USAGE.get<PcRecord>("pc", "json");
+  const previous = await env.USAGE.get<PcRecord>("pc", KV_READ);
   checkInterval(previous, now, MIN_INTERVAL_MS.pc);
 
   const services: Services = { ...previous?.services };
@@ -106,7 +109,7 @@ async function savePc(request: Request, env: Env): Promise<Response> {
 async function saveMuse(request: Request, env: Env): Promise<Response> {
   const now = Date.now();
   const usage = parseMuse(await readBody(request), now);
-  checkInterval(await env.USAGE.get<MuseRecord>("muse", "json"), now, MIN_INTERVAL_MS.muse);
+  checkInterval(await env.USAGE.get<MuseRecord>("muse", KV_READ), now, MIN_INTERVAL_MS.muse);
   const record: MuseRecord = { receivedAt: new Date(now).toISOString(), ...usage };
   await env.USAGE.put("muse", JSON.stringify(record));
   return json({ ok: true });
@@ -114,8 +117,8 @@ async function saveMuse(request: Request, env: Env): Promise<Response> {
 
 async function readUsage(_request: Request, env: Env): Promise<Response> {
   const [pc, muse] = await Promise.all([
-    env.USAGE.get<PcRecord>("pc", "json"),
-    env.USAGE.get<MuseRecord>("muse", "json"),
+    env.USAGE.get<PcRecord>("pc", KV_READ),
+    env.USAGE.get<MuseRecord>("muse", KV_READ),
   ]);
   return json({ v: 1, now: new Date().toISOString(), pc, muse });
 }
