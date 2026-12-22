@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ai-usage-widget",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // リクエストの記録を残さない
+  "observability": { "enabled": false },
+  // 保存先の ID は公開リポに書かない
+  "kv_namespaces": [{ "binding": "USAGE" }]
+}
