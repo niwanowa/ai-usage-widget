@@ -1,6 +1,6 @@
 # ai-usage-widget
 
-複数の AI サービスの残量を、Android のホーム画面にまとめて出す個人用ウィジェット。開発中です。
+複数の AI サービスの残量を Android のホーム画面にまとめて表示する、個人用のウィジェット。開発中。
 
 - [設計](design/design.md)
 - `worker/`: 残量の最新値を受け取って返す Cloudflare Worker
@@ -14,7 +14,7 @@ npm test
 npm run typecheck
 ```
 
-手元で動かすときは、`worker/.dev.vars` に3本の鍵を書いて `npm run dev`。このファイルは Git に入らない。
+手元で動かすときは、`worker/.dev.vars` に次の3本の鍵を書いてから `npm run dev` を実行する。このファイルは Git に入らない。
 
 ```
 PC_WRITE_KEY=（32文字以上）
@@ -24,15 +24,15 @@ READ_KEY=（32文字以上、ほかと違うもの）
 
 ### デプロイ
 
-1. KV の ID だけを `worker/.kv-namespace-id` に書く（Git に入らない）
-2. `npm run deploy`
-3. 初回は `wrangler secret put` で3本の鍵を入れる。入れるまで Worker は 503 を返す
+1. KV の ID だけを `worker/.kv-namespace-id` に書く。このファイルは Git に入らない
+2. `npm run deploy` を実行する
+3. 初回は `wrangler secret put` で3本の鍵を登録する。登録するまで Worker は 503 を返す
 
-`wrangler.jsonc` の KV の ID は仮の値で、`wrangler deploy` を直接使うと失敗する。実 ID を公開リポに入れないため。
+`wrangler.jsonc` にある KV の ID は仮の値なので、`wrangler deploy` を直接使うと失敗する。仮の値にしているのは、実際の ID を公開リポジトリに入れないため。
 
 ### 送る形
 
-値は例:
+次の値は例。
 
 ```jsonc
 // POST /v1/pc
