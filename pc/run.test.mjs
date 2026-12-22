@@ -1,28 +1,28 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 let dir;
-before(async () => (dir = await mkdtemp(join(tmpdir(), "run-"))));
+before(async () => {
+  dir = await mkdtemp(join(tmpdir(), "run-"));
+  // ログは run.ps1 と同じフォルダに出るので、写しを動かす
+  await copyFile(join(import.meta.dirname, "run.ps1"), join(dir, "run.ps1"));
+});
 after(() => rm(dir, { recursive: true }));
 
 /** op の代わりに script を動かす。null なら、ないファイルを指す */
 async function run(name, script) {
   const opScript = join(dir, `${name}.ps1`);
-  const logFile = join(dir, `${name}.log`);
+  const logFile = join(dir, "last-run.log");
   if (script !== null) await writeFile(opScript, script);
   await writeFile(logFile, "前回 終了コード 0\n送信: grok\n");
   const { status } = spawnSync(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "run.ps1")].concat(
-      ["-OpScript", opScript, "-LogFile", logFile],
-    ),
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(dir, "run.ps1"), "-OpScript", opScript],
   );
-  assert.ok(existsSync(logFile));
   return { status, log: await readFile(logFile, "utf8") };
 }
 
