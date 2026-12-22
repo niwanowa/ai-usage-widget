@@ -1,0 +1,13 @@
+node_modules/
+.wrangler/
+dist/
+coverage/
+*.log
+.env*
+.dev.vars*
+*.pem
+*.jks
+*.keystore
+local.properties
+.gradle/
+build/
