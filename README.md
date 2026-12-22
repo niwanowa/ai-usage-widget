@@ -4,6 +4,7 @@
 
 - [設計](design/design.md)
 - `worker/`: 残量の最新値を受け取って返す Cloudflare Worker
+- [`pc/`](pc/README.md): PC にある Claude・Neon・Grok の残量を Worker に送るスクリプト
 
 ## Worker
 
