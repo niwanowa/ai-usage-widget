@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AI 使用量</string>
+    <string name="widget_description">Claude・Grok・Neon・muse の残量をまとめて表示します</string>
+    <string name="settings_intro">Worker の URL と、読み取り用の鍵を入れてください。鍵は暗号化してこの端末だけに保存し、バックアップには含めません。</string>
+    <string name="url_label">Worker の URL</string>
+    <string name="key_label">読み取り用の鍵</string>
+    <string name="paste">貼り付け</string>
+    <string name="save">保存して確認</string>
+    <string name="add_widget">ホーム画面にウィジェットを追加</string>
+</resources>
