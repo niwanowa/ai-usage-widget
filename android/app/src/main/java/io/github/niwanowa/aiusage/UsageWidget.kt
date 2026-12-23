@@ -3,6 +3,10 @@ package io.github.niwanowa.aiusage
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.util.DisplayMetrics
+import android.util.TypedValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -17,7 +21,6 @@ import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
-import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -43,9 +46,9 @@ import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
-import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
+import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import java.time.ZoneId
@@ -58,6 +61,10 @@ private val WARNING = Color(0xFFE8C35A)
 private val OUTER_PADDING = 12.dp
 private val CARD_PADDING = 14.dp
 private val BAR_HEIGHT = 8.dp
+private val DOT_SIZE = 10.dp
+
+/** 左右の文字の間に空ける幅（dp）。端末の字体と測った幅の小さなずれもここで吸収する */
+private const val MIN_GAP = 10f
 
 private const val MUSE_PACKAGE = "com.facebook.aura"
 
@@ -106,16 +113,21 @@ fun Content(screen: Screen) {
         GlanceModifier.fillMaxSize().appWidgetBackground().background(BACKGROUND).cornerRadius(26.dp)
             .clickable(onTap).padding(OUTER_PADDING),
     ) {
-        Row(GlanceModifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
-            Label("AI 使用量", 13.sp, bold = true, modifier = GlanceModifier.defaultWeight())
-            Label(screen.header, 11.sp, if (screen.headerWarns) WARNING else SECONDARY)
-        }
+        Ends(
+            Side("AI 使用量", 13.sp, bold = true),
+            Side(screen.header, 11.sp, if (screen.headerWarns) WARNING else SECONDARY),
+            LocalSize.current.width - (OUTER_PADDING + 6.dp) * 2,
+            GlanceModifier.padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
+        )
         LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight()) {
             items(screen.cards, itemId = { it.service.ordinal.toLong() }) { card ->
-                // カードの間の余白もタップできるように、余白ごと1つの項目にする
                 val muse = if (card.service == Service.MUSE) context.packageManager.getLaunchIntentForPackage(MUSE_PACKAGE) else null
-                Box(GlanceModifier.fillMaxWidth().padding(bottom = if (card == screen.cards.last()) 0.dp else 7.dp)) {
-                    CardView(card, if (muse != null) actionStartActivity(muse) else onTap)
+                // カードの間の余白もタップできるように、余白ごと1つの項目にする
+                Box(
+                    GlanceModifier.fillMaxWidth().clickable(if (muse != null) actionStartActivity(muse) else onTap)
+                        .padding(bottom = if (card == screen.cards.last()) 0.dp else 7.dp),
+                ) {
+                    CardView(card)
                 }
             }
         }
@@ -123,25 +135,29 @@ fun Content(screen: Screen) {
 }
 
 @Composable
-private fun CardView(card: Card, onTap: Action) {
+private fun CardView(card: Card) {
+    val width = LocalSize.current.width - (OUTER_PADDING + CARD_PADDING) * 2
     Column(
-        GlanceModifier.fillMaxWidth().background(CARD).cornerRadius(18.dp).clickable(onTap)
+        GlanceModifier.fillMaxWidth().background(CARD).cornerRadius(18.dp)
             .padding(start = CARD_PADDING, end = CARD_PADDING, top = 10.dp, bottom = 11.dp),
     ) {
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Spacer(GlanceModifier.size(10.dp).background(Color(card.service.color)).cornerRadius(4.dp))
-            Label(card.service.title, 14.5.sp, bold = true, modifier = GlanceModifier.defaultWeight().padding(start = 8.dp))
-            Label(card.note, 11.sp, if (card.noteWarns) WARNING else SECONDARY)
+            Spacer(GlanceModifier.size(DOT_SIZE).background(Color(card.service.color)).cornerRadius(4.dp))
+            Ends(
+                Side(card.service.title, 14.5.sp, bold = true),
+                Side(card.note, 11.sp, if (card.noteWarns) WARNING else SECONDARY),
+                width - DOT_SIZE - 8.dp,
+                GlanceModifier.padding(start = 8.dp),
+            )
         }
-        card.rows.forEach { RowView(it, card) }
+        card.rows.forEach { RowView(it, card, width) }
     }
 }
 
 @Composable
-private fun RowView(row: io.github.niwanowa.aiusage.Row, card: Card) {
-    Pair(row.label, row.value, 13.sp, PRIMARY, top = 4.5.dp, boldEnd = row.bar != null)
+private fun RowView(row: io.github.niwanowa.aiusage.Row, card: Card, width: Dp) {
+    Ends(Side(row.label, 13.sp), Side(row.value, 13.sp, bold = row.bar != null), width, GlanceModifier.padding(top = 4.5.dp))
     if (row.bar != null) {
-        val width = LocalSize.current.width - (OUTER_PADDING + CARD_PADDING) * 2
         val density = LocalContext.current.resources.displayMetrics.density
         Image(
             provider = ImageProvider(drawBar(row.bar, card.service.color, card.dim, width.value, BAR_HEIGHT.value, density)),
@@ -150,23 +166,43 @@ private fun RowView(row: io.github.niwanowa.aiusage.Row, card: Card) {
             modifier = GlanceModifier.fillMaxWidth().padding(top = 2.dp).height(BAR_HEIGHT + 2.dp),
         )
     }
-    if (row.bottomStart.isNotEmpty()) Pair(row.bottomStart, row.bottomEnd, 11.sp, SECONDARY, top = 2.dp)
-}
-
-@Composable
-private fun Pair(start: String, end: String, size: TextUnit, color: Color, top: Dp, boldEnd: Boolean = false) {
-    Row(GlanceModifier.fillMaxWidth().padding(top = top)) {
-        Label(start, size, color, modifier = GlanceModifier.defaultWeight())
-        Label(end, size, color, bold = boldEnd)
+    if (row.bottomStart.isNotEmpty()) {
+        Ends(Side(row.bottomStart, 11.sp, SECONDARY), Side(row.bottomEnd, 11.sp, SECONDARY), width, GlanceModifier.padding(top = 2.dp))
     }
 }
 
+private class Side(val text: String, val size: TextUnit, val color: Color = PRIMARY, val bold: Boolean = false)
+
+/** 左右の端に文字を置く。[width] に並びきらなければ、切らずに2段にする */
 @Composable
-private fun Label(text: String, size: TextUnit, color: Color = PRIMARY, bold: Boolean = false, modifier: GlanceModifier = GlanceModifier) {
+private fun Ends(start: Side, end: Side, width: Dp, modifier: GlanceModifier) {
+    val metrics = LocalContext.current.resources.displayMetrics
+    val needed = (textWidth(start, metrics) + textWidth(end, metrics)) / metrics.density + if (end.text.isEmpty()) 0f else MIN_GAP
+    if (needed <= width.value) {
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Label(start, GlanceModifier.defaultWeight())
+            Label(end)
+        }
+    } else {
+        Column(modifier.fillMaxWidth()) {
+            Label(start, GlanceModifier.fillMaxWidth(), maxLines = 3)
+            if (end.text.isNotEmpty()) Label(end, GlanceModifier.fillMaxWidth(), TextAlign.End, maxLines = 3)
+        }
+    }
+}
+
+private fun textWidth(side: Side, metrics: DisplayMetrics) = Paint().run {
+    textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, side.size.value, metrics)
+    typeface = if (side.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    measureText(side.text)
+}
+
+@Composable
+private fun Label(side: Side, modifier: GlanceModifier = GlanceModifier, align: TextAlign = TextAlign.Start, maxLines: Int = 1) {
     Text(
-        text,
+        side.text,
         modifier,
-        TextStyle(ColorProvider(color), size, if (bold) FontWeight.Bold else FontWeight.Normal),
-        maxLines = 1,
+        TextStyle(ColorProvider(side.color), side.size, if (side.bold) FontWeight.Bold else FontWeight.Normal, textAlign = align),
+        maxLines = maxLines,
     )
 }

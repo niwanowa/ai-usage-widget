@@ -133,7 +133,7 @@ private fun windowRow(type: WindowType, used: Double, resetsAt: Instant?, showPa
         label = type.label,
         value = value,
         bar = Bar((remaining / 100).toFloat(), (timeLeft / 100).toFloat()),
-        bottomStart = "あと ${durationText(left)}（${clock(resetsAt, now, zone)}）",
+        bottomStart = "あと ${durationText(left)}(${clock(resetsAt, now, zone)})",
         bottomEnd = if (showPace) paceText(remaining, timeLeft) else "",
     )
 }

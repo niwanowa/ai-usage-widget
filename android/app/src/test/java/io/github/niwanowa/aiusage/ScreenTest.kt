@@ -66,15 +66,15 @@ class ScreenTest {
         assertEquals(
             listOf(
                 "Claude 3分前の値",
-                "5時間 残り 72% あと 2時間30分（11:30） 余裕あり",
-                "週間 残り 58% あと 4日5時間（1/14 14:00） ペースどおり",
+                "5時間 残り 72% あと 2時間30分(11:30) 余裕あり",
+                "週間 残り 58% あと 4日5時間(1/14 14:00) ペースどおり",
                 "Grok 12分前の値",
-                "週間 残り 45% あと 4日3時間（1/14 12:00） 使いすぎ",
+                "週間 残り 45% あと 4日3時間(1/14 12:00) 使いすぎ",
                 "Neon 8分前の値",
-                "5時間 残り 88% あと 3時間15分（12:15） 余裕あり",
-                "週間 残り 70% あと 5日1時間（1/15 10:00） ペースどおり",
+                "5時間 残り 88% あと 3時間15分(12:15) 余裕あり",
+                "週間 残り 70% あと 5日1時間(1/15 10:00) ペースどおり",
                 "muse 20分前の値",
-                "週間 残り 80% あと 2日20時間（1/13 5:00） 余裕あり",
+                "週間 残り 80% あと 2日20時間(1/13 5:00) 余裕あり",
                 "追加トークン 残り 5億 有効期限なし",
             ),
             lines,
@@ -194,10 +194,10 @@ class ScreenTest {
     @Test
     fun `残り時間の端数`() {
         fun left(duration: Duration) = weekly(0.0, NOW + duration).bottomStart
-        assertEquals("あと 1分未満（9:00）", left(Duration.ofSeconds(59)))
-        assertEquals("あと 5分（9:05）", left(Duration.ofMinutes(5)))
-        assertEquals("あと 3時間（12:00）", left(Duration.ofHours(3)))
-        assertEquals("あと 15時間（1/11 0:00）", left(Duration.ofHours(15)))
-        assertEquals("あと 2日（1/12 9:00）", left(Duration.ofDays(2)))
+        assertEquals("あと 1分未満(9:00)", left(Duration.ofSeconds(59)))
+        assertEquals("あと 5分(9:05)", left(Duration.ofMinutes(5)))
+        assertEquals("あと 3時間(12:00)", left(Duration.ofHours(3)))
+        assertEquals("あと 15時間(1/11 0:00)", left(Duration.ofHours(15)))
+        assertEquals("あと 2日(1/12 9:00)", left(Duration.ofDays(2)))
     }
 }

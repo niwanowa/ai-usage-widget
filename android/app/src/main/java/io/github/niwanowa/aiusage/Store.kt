@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import java.time.Instant
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -81,12 +82,17 @@ private fun encrypt(text: String): String {
 
 /** 復号できなければ未設定と同じに扱い、入れ直してもらう */
 private fun decrypt(saved: String?): String? {
-    val bytes = Base64.decode(saved ?: return null, Base64.NO_WRAP)
+    if (saved == null) return null
     return try {
+        val bytes = Base64.decode(saved, Base64.NO_WRAP)
         val spec = GCMParameterSpec(128, bytes, 0, IV_BYTES)
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, secretKey(), spec) }
         String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES))
     } catch (_: GeneralSecurityException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: ProviderException) {
         null
     }
 }

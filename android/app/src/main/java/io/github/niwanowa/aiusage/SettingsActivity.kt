@@ -10,9 +10,11 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class SettingsActivity : Activity() {
     private val scope = MainScope()
@@ -42,15 +44,20 @@ class SettingsActivity : Activity() {
         }
 
         save.setOnClickListener {
-            val settings = readSettings(url.text.toString(), key.text.toString(), Store(this).settings)
-            if (settings == null) {
-                result.text = "https:// で始まる URL と、鍵を入れてください"
-                return@setOnClickListener
-            }
+            val urlText = url.text.toString()
+            val keyText = key.text.toString()
             save.isEnabled = false
             result.text = "確認しています"
             scope.launch {
-                Store(this@SettingsActivity).settings = settings
+                val saved = withContext(Dispatchers.IO) {
+                    val store = Store(applicationContext)
+                    readSettings(urlText, keyText, store.settings)?.also { store.settings = it }
+                }
+                if (saved == null) {
+                    result.text = "https:// で始まる URL と、鍵を入れてください"
+                    save.isEnabled = true
+                    return@launch
+                }
                 result.text = when (refresh(applicationContext)) {
                     FetchResult.OK -> "保存しました。使用量を読み取れました"
                     FetchResult.BAD_KEY -> "鍵が違います。読み取り用の鍵か確かめてください"

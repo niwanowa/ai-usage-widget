@@ -24,6 +24,12 @@ private class FakeConnection(url: URL, val status: Int, val body: String) : Http
     override fun usingProxy() = false
     override fun getResponseCode() = status
     override fun getInputStream() = body.byteInputStream()
+
+    // 本物は、鍵のヘッダーを getRequestProperty で返さない
+    val headers = mutableMapOf<String, String>()
+    override fun setRequestProperty(key: String, value: String) {
+        headers[key] = value
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -57,7 +63,10 @@ class FetchTest {
         val result = fetch(settings) { url -> FakeConnection(url, 200, FULL).also { connection = it } }
         assertEquals(FetchResult.OK to FULL, result)
         assertEquals("https://example.com/v1/usage", connection.url.toString())
-        assertEquals("ai-usage-widget/1.0", connection.getRequestProperty("User-Agent"))
+        assertEquals(
+            mapOf("Authorization" to "Bearer ${settings.key}", "User-Agent" to "ai-usage-widget/1.0"),
+            connection.headers,
+        )
         assertFalse(connection.instanceFollowRedirects)
     }
 
@@ -69,6 +78,19 @@ class FetchTest {
         assertEquals(FetchResult.FAILED to null, resultOf(302))
         assertEquals(FetchResult.FAILED to null, resultOf(200, "<html>"))
         assertEquals(FetchResult.FAILED to null, fetch(settings) { throw IOException() })
+    }
+
+    @Test
+    fun `https でなければ、つながずにやめる`() {
+        val result = fetch(settings.copy(url = "http://example.com")) { throw AssertionError("つなごうとした") }
+        assertEquals(FetchResult.FAILED to null, result)
+    }
+
+    @Test
+    fun `大きすぎる応答は読まない`() {
+        fun fetchPadded(length: Int) = fetch(settings) { FakeConnection(it, 200, FULL.padEnd(length)) }.first
+        assertEquals(FetchResult.OK, fetchPadded(64 * 1024))
+        assertEquals(FetchResult.FAILED, fetchPadded(64 * 1024 + 1))
     }
 
     @Test

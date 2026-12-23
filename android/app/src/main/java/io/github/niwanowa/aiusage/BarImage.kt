@@ -10,9 +10,11 @@ const val CARD_COLOR = 0xFF242426.toInt()
 private const val TRACK_COLOR = 0xFF101011.toInt()
 private const val STRIPE_COLOR = 0xFF343437.toInt()
 private const val DIM_ALPHA = 95
+private const val MIN_WIDTH = 6f
 
-/** 残量の棒。長さの単位は dp */
-fun drawBar(bar: Bar, color: Int, dim: Boolean, width: Float, height: Float, density: Float): Bitmap {
+/** 残量の棒。長さの単位は dp。大きさが決まる前は幅が 0 以下で来ることもある */
+fun drawBar(bar: Bar, color: Int, dim: Boolean, availableWidth: Float, height: Float, density: Float): Bitmap {
+    val width = availableWidth.coerceAtLeast(MIN_WIDTH)
     fun pixels(dp: Float) = (dp * density).roundToInt().coerceAtLeast(1)
     val bitmap = Bitmap.createBitmap(pixels(width), pixels(height), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap).apply { scale(density, density) }

@@ -2,7 +2,10 @@ package io.github.niwanowa.aiusage
 
 import android.app.Activity
 import android.appwidget.AppWidgetHostView
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Handler
@@ -20,16 +23,20 @@ import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.provideContent
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.time.Duration
+import java.time.Instant
 import kotlin.math.roundToInt
 
 private class ScreenWidget(private val screen: Screen) : GlanceAppWidget() {
@@ -40,21 +47,21 @@ private class ScreenWidget(private val screen: Screen) : GlanceAppWidget() {
 
 /** ウィジェットを実際の RemoteViews にしてから描く。画像は build/widget/ に出る */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "ja-rJP-w400dp-h900dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "ja-rJP-w400dp-h1600dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class RenderTest {
-    private fun render(name: String, screen: Screen, height: Int = 607): List<String> {
+    private fun render(name: String, screen: Screen, height: Int = 607, width: Int = 348): List<String> = texts(show(name, screen, height, width)).map { it.text.toString() }
+
+    private fun show(name: String, screen: Screen, height: Int = 607, width: Int = 348): View {
         val activity = Robolectric.buildActivity(Activity::class.java).also { it.get().setTheme(android.R.style.Theme_Material_NoActionBar) }.setup().get()
-        val views = runBlocking { ScreenWidget(screen).compose(activity, size = DpSize(348.dp, height.dp)) }
+        val views = runBlocking { ScreenWidget(screen).compose(activity, size = DpSize(width.dp, height.dp)) }
         // 一覧の中身は、親がホーム画面と同じ AppWidgetHostView のときだけ入る
         val parent = AppWidgetHostView(activity)
         parent.addView(views.apply(activity, parent))
         val density = activity.resources.displayMetrics.density
-        val width = (348 * density).roundToInt()
-        val pixels = (height * density).roundToInt()
-        activity.setContentView(parent, ViewGroup.LayoutParams(width, pixels))
+        activity.setContentView(parent, ViewGroup.LayoutParams((width * density).roundToInt(), (height * density).roundToInt()))
         capture(name, activity, parent)
-        return texts(parent)
+        return parent
     }
 
     /** 角の丸みは View.draw では出ないので、画面に出る絵を写し取る */
@@ -72,11 +79,18 @@ class RenderTest {
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun texts(view: View): List<String> = when (view) {
-        is TextView -> listOf(view.text.toString())
+    private fun texts(view: View): List<TextView> = when (view) {
+        is TextView -> listOf(view)
         is ViewGroup -> (0 until view.childCount).flatMap { texts(view.getChildAt(it)) }
         else -> emptyList()
-    }.filter { it.isNotEmpty() }
+    }.filter { it.text.isNotEmpty() }
+
+    /** 省略されたり、枠からはみ出したりした文字 */
+    private fun cutTexts(view: View) = texts(view).filter { text ->
+        val layout = text.layout
+        layout.lineCount > text.maxLines || layout.height > text.height ||
+            (0 until layout.lineCount).any { layout.getEllipsisCount(it) > 0 || layout.getLineMax(it) > text.width + 1 }
+    }.map { it.text.toString() }
 
     @Test
     fun `モックと同じ値を描く`() {
@@ -89,7 +103,7 @@ class RenderTest {
 
     @Test
     fun `低い枠でも描ける`() {
-        assertEquals("AI 使用量", render("short", screen(), height = 300).first())
+        assertEquals("AI 使用量", render("short", screen(), height = 180).first())
     }
 
     @Test
@@ -103,6 +117,60 @@ class RenderTest {
     }
 
     @Test
+    fun `幅が狭くても文字が大きくても、文字を切らない`() {
+        val usage = mockUsage()
+        val longest = screen(
+            usage.copy(
+                services = usage.services + ("grok" to ServiceUsage(NOW, listOf(UsageWindow("weekly", 12.0, Instant.parse("2030-01-16T22:59:00Z"))))),
+                muse = null,
+            ),
+        )
+        for (scale in listOf(1f, 1.3f, 2f)) {
+            RuntimeEnvironment.setFontScale(scale)
+            for (width in listOf(250, 348)) {
+                for ((name, screen) in listOf("normal" to screen(), "longest" to longest, "stale" to screen(now = NOW + Duration.ofHours(4)))) {
+                    val view = show("$name-w$width-x$scale", screen, height = 1500, width = width)
+                    assertEquals("$name $width $scale", emptyList<String>(), cutTexts(view))
+                    assertTrue(texts(view).any { it.text.toString() == "muse" })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `大きさが決まる前でも落ちない`() {
+        val bar = Bar(0.5f, 0.5f)
+        for (width in listOf(-52f, 0f, 5f, 6f)) assertTrue(drawBar(bar, 0, false, width, 8f, 3f).width >= 18)
+        val views = runBlocking { ScreenWidget(screen()).compose(RuntimeEnvironment.getApplication(), size = DpSize(0.dp, 0.dp)) }
+        assertNotNull(views)
+    }
+
+    /** muse のカードを押したときに、ウィジェットが送る Intent */
+    private fun tapMuse(): Intent {
+        val view = show("tap", screen())
+        var target: View = texts(view).single { it.text.toString() == "muse" }
+        while (!target.hasOnClickListeners()) target = target.parent as View
+        target.performClick()
+        return shadowOf(view.context as Activity).lastIntentSenderRequest.fillInIntent!!
+    }
+
+    @Test
+    fun `muse のカードを押すと Muse アプリを開く`() {
+        val packages = shadowOf(RuntimeEnvironment.getApplication().packageManager)
+        val muse = ComponentName("com.facebook.aura", "com.facebook.aura.Main")
+        packages.addActivityIfNotPresent(muse)
+        packages.addIntentFilterForActivity(muse, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+        assertEquals(muse, tapMuse().component)
+    }
+
+    @Test
+    fun `Muse アプリがなければ、ほかのカードと同じく更新する`() {
+        val action = tapMuse().getParcelableExtra("ACTION_INTENT", Intent::class.java)!!
+        assertTrue(action.extras!!.keySet().any { action.getStringExtra(it) == RefreshAction::class.java.name })
+    }
+
+    @Test
+    @Config(qualifiers = "ja-rJP-w400dp-h900dp-xxhdpi")
     fun `設定画面を描く`() {
         val activity = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
         capture("settings", activity, activity.window.decorView)
