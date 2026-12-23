@@ -78,6 +78,13 @@ test("grok に断られたときと、週の枠でなくなったときは失敗
   assert.equal((await read("grok", "monthly")).error.message, "形が違う");
 });
 
+test("neon の残りの割合が数値でないか、範囲を外れたら失敗にする", async () => {
+  for (const value of ["null", '"0.75"', "false", "75", "-1"]) {
+    assert.equal((await read("neon", `fraction:${value}`)).error?.message, "形が違う", value);
+  }
+  assert.equal((await read("neon", "fraction:0")).usage.windows[1].used, 100);
+});
+
 test("鍵を子プロセスに渡さず、自動更新を止める", async () => {
   Object.assign(process.env, { PC_WRITE_KEY: "k", OP_SERVICE_ACCOUNT_TOKEN: "t", WORKER_URL: "u" });
   try {
@@ -91,10 +98,14 @@ test("鍵を子プロセスに渡さず、自動更新を止める", async () =>
   }
 });
 
-test("コマンドがなければ、起動できないと分かる", async () => {
-  const commands = { grok: [join(dir, "missing.exe")] };
-  await assert.rejects(directReaders({ commands }).grok(), { message: "起動できない" });
-});
+for (const service of Object.keys(expected)) {
+  test(`${service}: コマンドがなければ、起動できないと分かり、送信ごと落ちない`, async () => {
+    const commands = { [service]: [join(dir, "missing.exe")] };
+    await assert.rejects(directReaders({ commands })[service](), { message: "起動できない" });
+    // 拾われない失敗があれば、ここでテストが落ちる
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+}
 
 test("agy は公式の置き場所、なければ T3 Code が使っている版を探す", async () => {
   const home = join(dir, "home");

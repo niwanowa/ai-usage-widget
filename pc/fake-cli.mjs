@@ -14,7 +14,7 @@ else if (mode === "exit") process.exitCode = 3;
 else if (mode === "garbage") print("secret");
 else if (service === "neon") {
   const buckets = [
-    { id: "gemini-weekly", window: "weekly", remaining_fraction: 0.75, reset_time: RESET },
+    { id: "gemini-weekly", window: "weekly", remaining_fraction: mode.startsWith("fraction:") ? JSON.parse(mode.slice(9)) : 0.75, reset_time: RESET },
     { id: "gemini-5h", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
   ];
   print({ status: "SUCCESS", command: { name: "usage", data: { groups: [{ name: "x" }, { buckets }] } } });

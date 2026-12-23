@@ -59,7 +59,8 @@ async function withProcess(timeout, work) {
 }
 
 const percent = (value) => {
-  if (typeof value !== "number" || !Number.isFinite(value)) throw new ReadError("形が違う");
+  // 直すのは計算の誤差だけ。大きく外れた値は、単位などが変わったものとして扱う
+  if (typeof value !== "number" || !(value > -1 && value < 101)) throw new ReadError("形が違う");
   return Math.min(100, Math.max(0, value));
 };
 
@@ -113,6 +114,8 @@ async function neon({ command, timeout }) {
     const child = launch(command[0], [...command.slice(1), "usage", "--json"]);
     child.stdin.end();
     const closed = once(child, "close");
+    // 起動に失敗すると、待つ前に失敗しうる。拾わないと送信ごと落ちる
+    closed.catch(() => {});
     const chunks = [];
     let size = 0;
     for await (const chunk of child.stdout) {
@@ -124,9 +127,12 @@ async function neon({ command, timeout }) {
     const buckets = JSON.parse(Buffer.concat(chunks).toString("utf8")).command.data.groups.flatMap((group) => group.buckets ?? []);
     const window = (id, bucketId) => {
       const bucket = buckets.find((b) => b.id === bucketId && b.window === id);
-      const used = percent((1 - bucket?.remaining_fraction) * 100);
+      // null を引くと 0 として計算され、「残り 0%」になってしまう
+      if (typeof bucket?.remaining_fraction !== "number") throw new ReadError("形が違う");
+      const used = percent((1 - bucket.remaining_fraction) * 100);
       // まだ使っていない枠は、リセット時刻がないか 1970年になる
-      return { id, used, resetsAt: Date.parse(bucket.reset_time) > 0 ? bucket.reset_time : null };
+      const untouched = !bucket.reset_time || Date.parse(bucket.reset_time) === 0;
+      return { id, used, resetsAt: untouched ? null : bucket.reset_time };
     };
     return { checkedAt, windows: [window("5h", "gemini-5h"), window("weekly", "gemini-weekly")] };
   });
