@@ -29,15 +29,17 @@ data class Card(
     val rows: List<Row> = emptyList(),
 )
 
-/** [bar] と [marker] は 0〜1。null なら描かない */
+/** [bar] が null なら棒を描かない。[dim] は実測でない値 */
 data class Row(
     val label: String,
     val value: String,
     val bar: Bar?,
     val bottomStart: String = "",
     val bottomEnd: String = "",
+    val dim: Boolean = false,
 )
 
+/** どちらも 0〜1 */
 data class Bar(val remaining: Float, val marker: Float? = null)
 
 private val PC_STOPPED: Duration = Duration.ofMinutes(45)
@@ -121,12 +123,14 @@ private fun museCard(usage: MuseUsage?, now: Instant, zone: ZoneId): Card {
 }
 
 private fun windowRow(type: WindowType, used: Double, resetsAt: Instant?, showPace: Boolean, now: Instant, zone: ZoneId): Row {
+    val left = resetsAt?.let { Duration.between(now, it) }
+    if (left != null && (left.isZero || left.isNegative)) {
+        return Row(type.label, "残り 100%", Bar(1f), bottomStart = "${clock(resetsAt, now, zone)} にリセット", dim = true)
+    }
+
     val remaining = 100 - used
     val value = "残り ${remaining.roundToInt()}%"
-    if (resetsAt == null) return Row(type.label, value, Bar((remaining / 100).toFloat()))
-
-    val left = Duration.between(now, resetsAt)
-    if (left.isZero || left.isNegative) return Row(type.label, "リセット済み・値待ち", bar = null)
+    if (left == null) return Row(type.label, value, Bar((remaining / 100).toFloat()))
 
     val timeLeft = (left.toMillis() * 100.0 / type.length.toMillis()).coerceAtMost(100.0)
     return Row(

@@ -119,13 +119,19 @@ class ScreenTest {
     }
 
     @Test
-    fun `リセットを過ぎたら割合を出さない`() {
+    fun `リセットを過ぎて新しい値がなければ、薄い満タンの棒とリセット時刻を出す`() {
         for (resetsAt in listOf(NOW, minutesAgo(1))) {
             val row = weekly(30.0, resetsAt)
-            assertEquals("リセット済み・値待ち", row.value)
-            assertNull(row.bar)
-            assertEquals("", row.bottomStart + row.bottomEnd)
+            assertEquals("残り 100%", row.value)
+            assertEquals(Bar(1f), row.bar)
+            assertTrue(row.dim)
+            assertEquals("", row.bottomEnd)
         }
+        fun after(resetsAt: Instant) = weekly(30.0, resetsAt).bottomStart
+        assertEquals("8:40 にリセット", after(minutesAgo(20)))
+        assertEquals("1/9 23:00 にリセット", after(minutesAgo(600)))
+        assertEquals("次のリセットも過ぎている", "1/1 9:00 にリセット", after(NOW - Duration.ofDays(9)))
+        assertFalse(weekly(30.0, NOW + Duration.ofMinutes(1)).dim)
     }
 
     @Test

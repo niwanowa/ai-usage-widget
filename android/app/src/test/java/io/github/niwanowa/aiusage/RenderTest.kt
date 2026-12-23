@@ -13,6 +13,7 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ListView
 import android.widget.TextView
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,7 @@ import androidx.glance.appwidget.provideContent
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -134,6 +136,65 @@ class RenderTest {
                     assertTrue(texts(view).any { it.text.toString() == "muse" })
                 }
             }
+        }
+    }
+
+    /** 一覧の下端と、最後のカードの下端の差（dp） */
+    private fun spaceBelow(view: View): Float {
+        fun find(v: View): ListView? = v as? ListView ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        val list = find(view)!!
+        assertEquals("最後のカードまで見えている", list.count, list.childCount)
+        return (list.height - list.getChildAt(list.childCount - 1).bottom) / view.resources.displayMetrics.density
+    }
+
+    // Galaxy（One UI）は 401×707dp、文字 0.9倍で描かせ、0.83倍に縮めて表示する
+    private val reset = screen(now = NOW + Duration.ofHours(4))
+    private val states = listOf("normal" to screen(), "reset" to reset, "not-arrived" to screen(mockUsage().copy(muse = null)))
+
+    @Test
+    @Config(qualifiers = "ja-rJP-w420dp-h1600dp-300dpi")
+    fun `高さが余れば、広げて下まで埋める`() {
+        for (scale in listOf(0.9f, 1f, 1.15f)) {
+            RuntimeEnvironment.setFontScale(scale)
+            for (height in listOf(707, 760)) {
+                for ((name, screen) in states) {
+                    val view = show("fill-$name-h$height-x$scale", screen, height, 401)
+                    val label = "$name $height $scale"
+                    assertEquals(label, emptyList<String>(), cutTexts(view))
+                    val below = spaceBelow(view)
+                    // 「まだ届いていません」のカードは低いので、広げきっても余ることがある
+                    if (name == "not-arrived") assertEquals("$label 上下に均等", fitOf(view, screen, height).margin, below, 4f)
+                    else assertTrue("$label 下の余り $below", below in 0f..4f)
+                }
+            }
+        }
+    }
+
+    private fun fitOf(view: View, screen: Screen, height: Int) = fit(screen, 401f, height.toFloat(), Measure(view.context))
+
+    @Test
+    fun `リセットの前後でカードの高さを変えない`() {
+        fun heights(screen: Screen) = fit(screen, 401f, 707f, Measure(RuntimeEnvironment.getApplication())).cardHeights!!
+        val before = heights(screen())
+        heights(reset).forEachIndexed { i, height -> assertEquals(before[i], height, 1f) }
+    }
+
+    @Test
+    fun `広げる大きさには上限がある`() {
+        val fit = fit(screen(), 401f, 2000f, Measure(RuntimeEnvironment.getApplication()))
+        assertEquals(Spec(1.3f, 1f), fit.spec)
+        assertTrue(fit.margin > 100)
+        assertNull(fit(screen(), 401f, 300f, Measure(RuntimeEnvironment.getApplication())).cardHeights)
+    }
+
+    @Test
+    fun `残りの部分には、薄いときも斜線を入れない`() {
+        for (dim in listOf(false, true)) {
+            val bitmap = drawBar(Bar(0.5f, 0.25f), Service.CLAUDE.color, dim, 200f, 8f, 3f)
+            fun colors(from: Int, to: Int) = (from until to).flatMap { x -> (6 until 18).map { bitmap.getPixel(x, it) } }.toSet()
+            assertEquals("残り $dim", 1, colors(20, 130).size)
+            assertEquals("目印の右の残り $dim", 1, colors(170, 295).size)
+            assertTrue("使った分 $dim", colors(310, 580).size > 1)
         }
     }
 
