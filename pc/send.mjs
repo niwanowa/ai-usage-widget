@@ -1,12 +1,13 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { directReaders } from "./direct.mjs";
 import { readUsage } from "./usage.mjs";
 
 /**
  * 1回送り、終了コードを返す。
- * log に渡すのはサービス名と HTTP の番号だけにする。キャッシュの中身・鍵・URL・応答は出さない
+ * log に渡すのは、サービス名、値の取り方、決まった失敗の理由、HTTP の番号だけにする。取った値・鍵・URL・応答は出さない
  */
-export async function send({ env, cacheDir, log, fetch = globalThis.fetch, now = Date.now() }) {
+export async function send({ env, cacheDir, log, direct, fetch = globalThis.fetch, clock }) {
   const fail = (message) => {
     log(message);
     return 1;
@@ -16,9 +17,11 @@ export async function send({ env, cacheDir, log, fetch = globalThis.fetch, now =
   // op run を通さずに動かすと、鍵の代わりに参照の文字列が入っている
   if (/:\/\/|\s/.test(key)) return fail("PC_WRITE_KEY が鍵ではありません");
 
-  const { services, skipped } = await readUsage(cacheDir, now);
+  const { services, sources, failures, skipped } = await readUsage(cacheDir, { direct, clock });
+  const failed = Object.entries(failures).map(([name, reason]) => `${name}（${reason}）`);
+  if (failed.length) log(`直接取れない: ${failed.join(", ")}`);
   if (skipped.length) log(`読めないので飛ばす: ${skipped.join(", ")}`);
-  const names = Object.keys(services);
+  const names = Object.keys(services).map((name) => `${name}（${sources[name]}）`);
   if (!names.length) return fail("送る値がありません");
 
   let response;
@@ -44,5 +47,5 @@ export async function send({ env, cacheDir, log, fetch = globalThis.fetch, now =
 }
 
 if (import.meta.main) {
-  process.exitCode = await send({ env: process.env, cacheDir: join(homedir(), ".t3", "caches"), log: console.log });
+  process.exitCode = await send({ env: process.env, cacheDir: join(homedir(), ".t3", "caches"), direct: directReaders(), log: console.log });
 }
