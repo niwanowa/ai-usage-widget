@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { ReadError } from "./direct.mjs";
 import { send } from "./send.mjs";
 
 const KEY = "k".repeat(40);
@@ -24,7 +25,7 @@ async function run({ respond = async () => Response.json({ ok: true }), ...optio
   const code = await send({
     env: ENV,
     cacheDir,
-    now: Date.parse("2030-01-10T01:00:00Z"),
+    clock: () => Date.parse("2030-01-10T01:00:00Z"),
     log: (line) => lines.push(line),
     fetch: (url, init) => {
       calls.push({ url: String(url), ...init });
@@ -38,13 +39,25 @@ async function run({ respond = async () => Response.json({ ok: true }), ...optio
 test("読めたサービスだけを、鍵をヘッダーに入れて送る", async () => {
   const { code, calls, log } = await run();
   assert.equal(code, 0);
-  assert.equal(log, "読めないので飛ばす: claude, neon\n送信: grok");
+  assert.equal(log, "読めないので飛ばす: claude, neon\n送信: grok（保存値）");
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "https://worker.example/v1/pc");
   assert.equal(calls[0].redirect, "error");
   assert.equal(calls[0].headers.authorization, `Bearer ${KEY}`);
   assert.equal(calls[0].headers["user-agent"], "ai-usage-widget/1.0");
   assert.deepEqual(JSON.parse(calls[0].body), { v: 1, services: { grok: GROK } });
+});
+
+test("直接取れたかどうかをログに残し、値は残さない", async () => {
+  const direct = {
+    claude: async () => ({ checkedAt: "2030-01-10T00:59:00Z", windows: [{ id: "weekly", used: 77, resetsAt: null }] }),
+    grok: async () => {
+      throw new ReadError("時間切れ");
+    },
+  };
+  const { calls, log } = await run({ direct });
+  assert.equal(log, "直接取れない: grok（時間切れ）\n読めないので飛ばす: neon\n送信: claude（直接）, grok（保存値）");
+  assert.equal(JSON.parse(calls[0].body).services.claude.windows[0].used, 77);
 });
 
 test("設定が正しくなければ送らない", async () => {

@@ -3,9 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { ReadError } from "./direct.mjs";
 import { readUsage } from "./usage.mjs";
 
-const NOW = Date.parse("2030-01-10T01:00:00Z");
+const clock = () => Date.parse("2030-01-10T01:00:00Z");
 const CHECKED = "2030-01-10T00:00:00.000Z";
 const window = (id, windowDurationMins, usedPercent, resetsAt) => ({ id, windowDurationMins, usedPercent, resetsAt });
 const cache = (...windows) => ({
@@ -29,8 +30,10 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true }));
 
 test("決めた枠だけを、使用量の取得時刻つきで取り出す", async () => {
-  assert.deepEqual(await readUsage(dir, NOW), {
+  assert.deepEqual(await readUsage(dir, { clock }), {
     skipped: [],
+    failures: {},
+    sources: { claude: "保存値", neon: "保存値", grok: "保存値" },
     services: {
       claude: {
         checkedAt: CHECKED,
@@ -65,8 +68,38 @@ const broken = {
 for (const [name, damage] of Object.entries(broken)) {
   test(`${name}サービスだけを飛ばす`, async () => {
     await damage();
-    const { services, skipped } = await readUsage(dir, NOW);
+    const { services, skipped } = await readUsage(dir, { clock });
     assert.deepEqual(skipped, ["claude"]);
     assert.deepEqual(Object.keys(services), ["neon", "grok"]);
   });
 }
+
+const usage = (checkedAt, used = 60) => ({ checkedAt, windows: [{ id: "weekly", used, resetsAt: null }] });
+const readGrok = async (grok) => {
+  const { services, sources, failures } = await readUsage(dir, { direct: { grok }, clock });
+  return { checkedAt: services.grok?.checkedAt, used: services.grok?.windows[0].used, source: sources.grok, failure: failures.grok };
+};
+
+test("直接取った値と保存値のうち、新しい方を使う", async () => {
+  const newer = "2030-01-10T00:30:00.000Z";
+  const older = "2030-01-09T23:30:00.000Z";
+  assert.deepEqual(await readGrok(async () => usage(newer)), { checkedAt: newer, used: 60, source: "直接", failure: undefined });
+  assert.deepEqual(await readGrok(async () => usage(older)), { checkedAt: CHECKED, used: 55, source: "保存値", failure: undefined });
+});
+
+test("直接取れなければ、保存値を元の取得時刻のまま使う", async () => {
+  const saved = { checkedAt: CHECKED, used: 55, source: "保存値" };
+  const fail = (error) => async () => {
+    throw error;
+  };
+  assert.deepEqual(await readGrok(fail(new ReadError("時間切れ"))), { ...saved, failure: "時間切れ" });
+  assert.deepEqual(await readGrok(fail(new Error("secret"))), { ...saved, failure: "値が不正" });
+  assert.deepEqual(await readGrok(async () => usage("2030-01-10T00:30:00.000Z", 101)), { ...saved, failure: "値が不正" });
+});
+
+test("保存値がなくても、直接取れたサービスは返す", async () => {
+  await rm(join(dir, "cursor.json"));
+  const { services, skipped } = await readUsage(dir, { direct: { grok: async () => usage(CHECKED) }, clock });
+  assert.deepEqual(skipped, []);
+  assert.equal(services.grok.windows[0].used, 60);
+});
