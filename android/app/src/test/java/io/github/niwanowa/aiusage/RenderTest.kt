@@ -13,6 +13,7 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.ListView
 import android.widget.TextView
 import androidx.compose.ui.unit.DpSize
@@ -134,6 +135,12 @@ class RenderTest {
                     val view = show("$name-w$width-x$scale", screen, height = 1500, width = width)
                     assertEquals("$name $width $scale", emptyList<String>(), cutTexts(view))
                     assertTrue(texts(view).any { it.text.toString() == "muse" })
+                    val button = findButton(view)!!
+                    val icon = icon(button)
+                    val visibleBottom = boundsIn(view, icon.parent as View).bottom
+                    val label = "$name $width $scale ボタンが欠けない"
+                    assertTrue(label, visibleBottom <= boundsIn(view, button).bottom)
+                    assertEquals(label, (icon.parent as View).width, (icon.parent as View).height)
                 }
             }
         }
@@ -204,6 +211,58 @@ class RenderTest {
         for (width in listOf(-52f, 0f, 5f, 6f)) assertTrue(drawBar(bar, 0, false, width, 8f, 3f).width >= 18)
         val views = runBlocking { ScreenWidget(screen()).compose(RuntimeEnvironment.getApplication(), size = DpSize(0.dp, 0.dp)) }
         assertNotNull(views)
+    }
+
+    /** 読み上げの名前は中の View に付くので、クリックを受ける親を返す */
+    private fun findButton(view: View): View? =
+        if (view.contentDescription in listOf("更新", "更新中")) generateSequence(view) { it.parent as? View }.first { it.hasOnClickListeners() }
+        else (view as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { findButton(g.getChildAt(it)) } }
+
+    private fun icon(view: View): ImageView =
+        generateSequence(listOf(view)) { level -> level.filterIsInstance<ViewGroup>().flatMap { g -> (0 until g.childCount).map(g::getChildAt) }.ifEmpty { null } }
+            .flatten().first { it is ImageView && it.width < 24 * it.resources.displayMetrics.density } as ImageView
+
+    private fun boundsIn(root: View, view: View) = Rect(0, 0, view.width, view.height).also { (root as ViewGroup).offsetDescendantRectToMyCoords(view, it) }
+
+    @Test
+    @Config(qualifiers = "ja-rJP-w420dp-h1600dp-300dpi")
+    fun `見出しに更新ボタンを出し、縮めて表示されても 48dp 以上を押せる`() {
+        RuntimeEnvironment.setFontScale(0.9f)
+        val states = listOf(
+            "normal" to screen(now = NOW + Duration.ofMinutes(5)),
+            "refreshing" to screen(now = NOW + Duration.ofMinutes(5), refreshing = true),
+            "failed" to screen(now = NOW + Duration.ofMinutes(20), result = FetchResult.FAILED),
+        )
+        val cardHeights = states.map { (name, screen) ->
+            val view = show("button-$name", screen, 707, 401)
+            val button = findButton(view)!!
+            val density = view.resources.displayMetrics.density
+            assertTrue(name, minOf(button.width, button.height) / density * 0.8333f >= 48)
+            assertTrue(name, button.hasOnClickListeners())
+            val header = texts(view).single { it.text.toString() == screen.header }
+            val visibleLeft = boundsIn(view, button).right - (OUTER_PADDING + BUTTON_SIZE) * density
+            assertTrue("$name 文字とボタンが重ならない", boundsIn(view, header).right <= visibleLeft)
+            assertEquals(name, emptyList<String>(), cutTexts(view))
+            assertTrue(name, spaceBelow(view) in 0f..4f)
+            fitOf(view, screen, 707).cardHeights
+        }
+        assertEquals("状態が変わってもカードの高さを変えない", 1, cardHeights.toSet().size)
+    }
+
+    @Test
+    fun `更新ボタンを押すと更新する`() {
+        val view = show("tap", screen())
+        findButton(view)!!.performClick()
+        shadowOf(view.context as Activity).lastIntentSenderRequest?.send()
+        ShadowLooper.idleMainLooper()
+        val sent = shadowOf(RuntimeEnvironment.getApplication()).broadcastIntents
+        assertTrue("$sent", sent.any { intent -> intent.extras?.keySet().orEmpty().any { intent.getStringExtra(it) == RefreshAction::class.java.name } })
+    }
+
+    @Test
+    fun `設定を開く状態では、更新ボタンを出さない`() {
+        assertNull(findButton(show("bad-key", screen(result = FetchResult.BAD_KEY))))
+        assertNull(findButton(show("not-configured", screen(usage = null, configured = false, fetchedAt = null))))
     }
 
     /** muse のカードを押したときに、ウィジェットが送る Intent */

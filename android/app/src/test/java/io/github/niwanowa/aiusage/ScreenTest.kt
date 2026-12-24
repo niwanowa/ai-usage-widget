@@ -46,7 +46,8 @@ internal fun screen(
     result: FetchResult = FetchResult.OK,
     configured: Boolean = true,
     fetchedAt: Instant? = NOW,
-) = buildScreen(configured, usage, fetchedAt, result, now, TOKYO)
+    refreshing: Boolean = false,
+) = buildScreen(configured, usage, fetchedAt, result, now, TOKYO, refreshing)
 
 class ScreenTest {
     private fun card(service: Service, screen: Screen = screen()) = screen.cards.single { it.service == service }
@@ -157,10 +158,24 @@ class ScreenTest {
     @Test
     fun `圏外では前の値のままにし、PC 停止中とは言わず、最終更新も進めない`() {
         val screen = screen(now = NOW + Duration.ofMinutes(50), result = FetchResult.FAILED)
-        assertEquals("最終更新 9:00", screen.header)
+        assertEquals("更新失敗(最終 9:00)", screen.header)
+        assertTrue(screen.headerWarns)
         assertFalse(screen.opensSettings)
         assertEquals("53分前の値", card(Service.CLAUDE, screen).note)
         assertEquals("残り 72%", card(Service.CLAUDE, screen).rows.first().value)
+    }
+
+    @Test
+    fun `更新中は見出しだけを変え、値の古さはそのまま出す`() {
+        val later = NOW + Duration.ofMinutes(10)
+        for (result in listOf(FetchResult.OK, FetchResult.FAILED)) {
+            val screen = screen(now = later, result = result, refreshing = true)
+            assertEquals("更新中…", screen.header)
+            assertFalse(screen.headerWarns)
+            assertEquals(screen(now = later).cards, screen.cards)
+        }
+        assertEquals("タップして設定", screen(usage = null, configured = false, fetchedAt = null, refreshing = true).header)
+        assertEquals("鍵が違います", screen(result = FetchResult.BAD_KEY, refreshing = true).header)
     }
 
     @Test

@@ -2,6 +2,9 @@ package io.github.niwanowa.aiusage
 
 import android.content.Context
 import android.net.ConnectivityManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -25,6 +28,7 @@ import java.security.cert.Certificate
 import java.security.spec.AlgorithmParameterSpec
 import java.time.Instant
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.Date
 import java.util.Enumeration
 import javax.crypto.KeyGeneratorSpi
@@ -120,6 +124,28 @@ class StoreTest {
         assertNull(store.usage)
         assertNull(store.fetchedAt)
         assertEquals(FetchResult.OK, store.result)
+    }
+
+    @Test
+    fun `更新が重なっても、通信は1つずつ行う`() {
+        Store(context).settings = settings
+        val running = AtomicInteger()
+        val calls = AtomicInteger()
+        val results = runBlocking {
+            List(3) {
+                async(Dispatchers.Default) {
+                    refresh(context) { url ->
+                        calls.incrementAndGet()
+                        assertEquals("同時に通信している数", 1, running.incrementAndGet())
+                        Thread.sleep(100)
+                        running.decrementAndGet()
+                        FakeConnection(url, 200, FULL)
+                    }
+                }
+            }.awaitAll()
+        }
+        assertEquals(List(3) { FetchResult.OK }, results)
+        assertEquals(3, calls.get())
     }
 
     @Test

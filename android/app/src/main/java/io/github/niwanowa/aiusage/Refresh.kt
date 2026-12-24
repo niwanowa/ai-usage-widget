@@ -7,11 +7,19 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -23,15 +31,37 @@ import java.util.concurrent.TimeUnit
 
 private const val PERIODIC = "periodic"
 private const val ONCE = "once"
+private const val TAPPED = "tapped"
 private const val TIMEOUT_MS = 15_000
 private const val MAX_BYTES = 64 * 1024
+
+/** 通信がすぐ終わっても、押したことが分かるように「更新中」を見せる時間 */
+private const val MIN_SHOWN_MS = 700L
 
 /** 描き直すたびに進める。表示中のウィジェットは、これを見て保存済みの値を読み直す */
 val redrawnAt = MutableStateFlow(Instant.now())
 
+/** 押されて更新している間だけ true。保存しないので、途中でアプリが止まっても残らない */
+val refreshing = MutableStateFlow(false)
+
+/** 自動の更新と押されての更新が重なっても、通信は1つずつにする */
+private val fetching = Mutex()
+
 class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        refresh(applicationContext)
+        if (!inputData.getBoolean(TAPPED, false)) {
+            refresh(applicationContext)
+            return Result.success()
+        }
+        try {
+            coroutineScope {
+                launch { delay(MIN_SHOWN_MS) }
+                refresh(applicationContext)
+            }
+        } finally {
+            refreshing.value = false
+            withContext(NonCancellable) { redraw(applicationContext) }
+        }
         return Result.success()
     }
 
@@ -50,30 +80,54 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             val request = OneTimeWorkRequestBuilder<RefreshWorker>().build()
             WorkManager.getInstance(context).enqueueUniqueWork(ONCE, ExistingWorkPolicy.KEEP, request)
         }
+
+        /** 更新している間に押されても、何もしない */
+        suspend fun onTap(context: Context) {
+            if (!refreshing.compareAndSet(expect = false, update = true)) return
+            val request = OneTimeWorkRequestBuilder<RefreshWorker>()
+                .setInputData(workDataOf(TAPPED to true))
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+            // 前の回の後片付け中でも捨てられないように、KEEP ではなく REPLACE にする
+            try {
+                WorkManager.getInstance(context).enqueueUniqueWork(TAPPED, ExistingWorkPolicy.REPLACE, request)
+            } catch (e: RuntimeException) {
+                refreshing.value = false
+                throw e
+            }
+            // 登録できていれば、ここで失敗しても RefreshWorker が「更新中…」を消す
+            redraw(context)
+        }
     }
 }
 
-suspend fun refresh(context: Context): FetchResult? {
+private suspend fun redraw(context: Context) {
+    redrawnAt.value = Instant.now()
+    UsageWidget().updateAll(context)
+}
+
+suspend fun refresh(context: Context, open: (URL) -> HttpURLConnection = ::connect): FetchResult? = fetching.withLock {
     val store = Store(context)
     val settings = store.settings
     val result = settings?.let {
         withContext(Dispatchers.IO) {
             // 圏外なら通信を試さず、前の値のまま描き直す
-            val (result, body) = if (isOnline(context)) fetch(it) else FetchResult.FAILED to null
+            val (result, body) = if (isOnline(context)) fetch(it, open) else FetchResult.FAILED to null
             if (body != null) store.saveUsage(body, Instant.now()) else store.saveFailure(result)
             result
         }
     }
-    redrawnAt.value = Instant.now()
-    UsageWidget().updateAll(context)
-    return result
+    redraw(context)
+    result
 }
 
 private fun isOnline(context: Context) =
     context.getSystemService(ConnectivityManager::class.java).activeNetwork != null
 
+private fun connect(url: URL) = url.openConnection() as HttpURLConnection
+
 /** 成功したときだけ、形を確かめた本文を返す */
-internal fun fetch(settings: Settings, open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }): Pair<FetchResult, String?> {
+internal fun fetch(settings: Settings, open: (URL) -> HttpURLConnection = ::connect): Pair<FetchResult, String?> {
     try {
         val url = URL(settings.url + "/v1/usage")
         // 保存済みの設定が壊れていても、暗号化しない通信で鍵を送らない

@@ -13,12 +13,21 @@ import kotlin.math.ceil
 const val OUTER_PADDING = 12f
 const val HEADER_PADDING = 6f
 const val CARD_PADDING = 14f
+
+/** 更新ボタンの見える大きさと、押せる大きさ。One UI は 0.83倍に縮めて表示するので、縮んでも 48dp を下回らないようにする */
+const val BUTTON_SIZE = 28f
+const val BUTTON_TOUCH = 60f
+private const val BUTTON_GAP = 8f
+
 const val DOT_SIZE = 10f
 const val DOT_GAP = 8f
 const val MAX_LINES = 3
 
 /** 左右の文字の間に空ける幅。端末の字体と測った幅の小さなずれもここで吸収する */
 private const val MIN_GAP = 10f
+
+/** 余白や文字ごとの px への丸めが重なっても、いちばん下の文字が欠けないように、カードごとに足す高さ */
+private const val ROUNDING = 1f
 
 private const val MAX_TEXT_SCALE = 1.3f
 private const val STEPS = 20
@@ -28,6 +37,11 @@ data class Side(val text: String, val size: Float, val bold: Boolean = false)
 data class Ends(val start: Side, val end: Side)
 
 fun header(screen: Screen) = Ends(Side("AI 使用量", 13f, bold = true), Side(screen.header, 11f))
+
+/** 右端は更新ボタンのために空ける。設定を開く状態ではボタンを出さない */
+fun headerEndPadding(screen: Screen) = if (screen.opensSettings) HEADER_PADDING else BUTTON_SIZE + BUTTON_GAP
+
+fun headerWidth(screen: Screen, width: Float) = width - OUTER_PADDING * 2 - HEADER_PADDING - headerEndPadding(screen)
 
 fun title(card: Card) = Ends(Side(card.service.title, 14.5f, bold = true), Side(card.note, 11f))
 
@@ -50,9 +64,9 @@ data class Spec(val text: Float, val spread: Float) {
 
 /**
  * 高さに合わせた配置。[cardHeights] が null なら入りきらないので、いちばん詰めた配置のままスクロールさせる。
- * [margin] は、広げきっても余ったときに上下に同じだけ空ける幅
+ * [headerHeight] は見出しの文字の高さ。[margin] は、広げきっても余ったときに上下に同じだけ空ける幅
  */
-data class Fit(val spec: Spec, val cardHeights: List<Float>?, val margin: Float)
+data class Fit(val spec: Spec, val cardHeights: List<Float>?, val headerHeight: Float, val margin: Float)
 
 /** 描く前に文字の大きさを測る */
 class Measure(context: Context) {
@@ -86,7 +100,7 @@ class Measure(context: Context) {
 }
 
 fun fit(screen: Screen, width: Float, height: Float, measure: Measure): Fit {
-    val headerWidth = width - (OUTER_PADDING + HEADER_PADDING) * 2
+    val headerWidth = headerWidth(screen, width)
     val cardWidth = width - (OUTER_PADDING + CARD_PADDING) * 2
 
     fun titleWidth(text: Float) = cardWidth - DOT_SIZE * text - DOT_GAP
@@ -104,7 +118,7 @@ fun fit(screen: Screen, width: Float, height: Float, measure: Measure): Fit {
         } + if (measure.fitsInLine(header(screen), scale, headerWidth)) 0 else 1
 
         fun cardHeights(spec: Spec) = screen.cards.mapIndexed { i, card ->
-            spec.cardTop + cards[i] + spec.cardBottom + card.rows.sumOf { row ->
+            spec.cardTop + cards[i] + ROUNDING + spec.cardBottom + card.rows.sumOf { row ->
                 (spec.sectionGap + (if (row.bar != null) spec.barGap + spec.bar else 0f) + if (row.bottomStart.isNotEmpty()) spec.barGap else 0f).toDouble()
             }.toFloat()
         }
@@ -115,7 +129,7 @@ fun fit(screen: Screen, width: Float, height: Float, measure: Measure): Fit {
     // 端数の丸めで、1px だけスクロールする状態にしない
     val available = height - OUTER_PADDING * 2 - 1
     val base = Texts(1f)
-    if (screen.cards.isEmpty() || base.total(Spec(1f, 0f)) > available) return Fit(Spec(1f, 0f), null, 0f)
+    if (screen.cards.isEmpty() || base.total(Spec(1f, 0f)) > available) return Fit(Spec(1f, 0f), null, base.header, 0f)
 
     // 文字と余白を同じ割合で広げる。文字を大きくしたせいで2段になるなら、そこまでは広げない
     val step = (STEPS downTo 1).firstOrNull { step ->
@@ -134,5 +148,5 @@ fun fit(screen: Screen, width: Float, height: Float, measure: Measure): Fit {
     }
     if (texts.total(Spec(texts.scale, 1f)) <= available) low = 1f
     val spec = Spec(texts.scale, low)
-    return Fit(spec, texts.cardHeights(spec), (available - texts.total(spec)) / 2)
+    return Fit(spec, texts.cardHeights(spec), texts.header, (available - texts.total(spec)) / 2)
 }
