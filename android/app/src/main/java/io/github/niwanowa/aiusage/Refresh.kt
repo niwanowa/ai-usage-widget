@@ -84,13 +84,19 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         /** 更新している間に押されても、何もしない */
         suspend fun onTap(context: Context) {
             if (!refreshing.compareAndSet(expect = false, update = true)) return
-            redraw(context)
             val request = OneTimeWorkRequestBuilder<RefreshWorker>()
                 .setInputData(workDataOf(TAPPED to true))
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .build()
             // 前の回の後片付け中でも捨てられないように、KEEP ではなく REPLACE にする
-            WorkManager.getInstance(context).enqueueUniqueWork(TAPPED, ExistingWorkPolicy.REPLACE, request)
+            try {
+                WorkManager.getInstance(context).enqueueUniqueWork(TAPPED, ExistingWorkPolicy.REPLACE, request)
+            } catch (e: RuntimeException) {
+                refreshing.value = false
+                throw e
+            }
+            // 登録できていれば、ここで失敗しても RefreshWorker が「更新中…」を消す
+            redraw(context)
         }
     }
 }

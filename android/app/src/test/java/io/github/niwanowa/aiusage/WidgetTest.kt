@@ -1,11 +1,13 @@
 package io.github.niwanowa.aiusage
 
+import android.annotation.SuppressLint
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import androidx.work.Configuration
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.impl.WorkManagerImpl
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
@@ -75,6 +77,14 @@ class WidgetTest {
         refreshing.value = false
         RefreshWorker.onTap(context)
         assertEquals(1, works("tapped").size)
+    }
+
+    @SuppressLint("RestrictedApi")
+    @Test
+    fun `更新を登録できなくても、更新中のまま残さない`() = runBlocking {
+        WorkManagerImpl.setDelegate(null)
+        assertTrue(runCatching { RefreshWorker.onTap(context) }.isFailure)
+        assertFalse(refreshing.value)
     }
 
     @Test

@@ -70,8 +70,8 @@ fun buildScreen(
 ): Screen {
     val header = when {
         !configured -> "タップして設定"
-        refreshing -> "更新中…"
         result == FetchResult.BAD_KEY -> "鍵が違います"
+        refreshing -> "更新中…"
         fetchedAt == null -> if (result == FetchResult.FAILED) "読み込めません" else "読み込み中"
         result == FetchResult.FAILED -> "更新失敗(最終 ${clock(fetchedAt, now, zone)})"
         else -> "最終更新 " + clock(fetchedAt, now, zone)

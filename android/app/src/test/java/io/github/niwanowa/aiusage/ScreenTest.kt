@@ -175,6 +175,7 @@ class ScreenTest {
             assertEquals(screen(now = later).cards, screen.cards)
         }
         assertEquals("タップして設定", screen(usage = null, configured = false, fetchedAt = null, refreshing = true).header)
+        assertEquals("鍵が違います", screen(result = FetchResult.BAD_KEY, refreshing = true).header)
     }
 
     @Test
