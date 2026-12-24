@@ -11,6 +11,9 @@ import androidx.work.impl.WorkManagerImpl
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -38,7 +41,7 @@ class WidgetTest {
 
     @After
     fun tearDown() {
-        refreshing.value = false
+        tap.value = Tap.IDLE
     }
 
     private fun send(action: String) {
@@ -70,11 +73,11 @@ class WidgetTest {
 
     @Test
     fun `更新している間に押しても、新しく始めない`() = runBlocking {
-        refreshing.value = true
+        tap.value = Tap.REFRESHING
         repeat(3) { RefreshWorker.onTap(context) }
         assertEquals(0, works("tapped").size)
 
-        refreshing.value = false
+        tap.value = Tap.IDLE
         RefreshWorker.onTap(context)
         assertEquals(1, works("tapped").size)
     }
@@ -84,31 +87,64 @@ class WidgetTest {
     fun `更新を登録できなくても、更新中のまま残さない`() = runBlocking {
         WorkManagerImpl.setDelegate(null)
         assertTrue(runCatching { RefreshWorker.onTap(context) }.isFailure)
-        assertFalse(refreshing.value)
+        assertEquals(Tap.IDLE, tap.value)
     }
 
     @Test
     fun `押されての更新が終わったら、更新中を消す`() = runBlocking {
-        refreshing.value = true
+        tap.value = Tap.REFRESHING
         tappedWorker().doWork()
-        assertFalse(refreshing.value)
+        assertEquals(Tap.IDLE, tap.value)
+    }
+
+    @Test
+    fun `更新できたら、しばらく知らせてから元に戻す`() = runBlocking {
+        val seen = mutableListOf<Tap>()
+        val watch = launch(start = CoroutineStart.UNDISPATCHED) { tap.collect { seen += it } }
+        tap.value = Tap.REFRESHING
+        val started = System.nanoTime()
+        refreshByTap(context) { FetchResult.OK }
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) >= 4_000)
+        yield()
+        watch.cancel()
+        assertEquals(listOf(Tap.IDLE, Tap.REFRESHING, Tap.DONE, Tap.IDLE), seen)
+    }
+
+    @Test
+    fun `失敗したら、更新しましたとは出さない`() = runBlocking {
+        val seen = mutableListOf<Tap>()
+        val watch = launch(start = CoroutineStart.UNDISPATCHED) { tap.collect { seen += it } }
+        refreshByTap(context) { FetchResult.FAILED }
+        yield()
+        watch.cancel()
+        assertEquals(listOf(Tap.IDLE, Tap.REFRESHING, Tap.IDLE), seen)
+    }
+
+    @Test
+    fun `更新しましたと出ている間に押したら、次の更新中を消さない`() = runBlocking {
+        val job = launch { refreshByTap(context) { FetchResult.OK } }
+        withTimeout(5_000) { tap.first { it == Tap.DONE } }
+        RefreshWorker.onTap(context)
+        assertEquals(1, works("tapped").size)
+        job.cancelAndJoin()
+        assertEquals(Tap.REFRESHING, tap.value)
     }
 
     @Test
     fun `途中で止められても、更新中のまま残さない`() = runBlocking {
-        refreshing.value = true
+        tap.value = Tap.REFRESHING
         val job = launch { tappedWorker().doWork() }
         yield()
-        assertTrue(refreshing.value)
+        assertEquals(Tap.REFRESHING, tap.value)
         job.cancel()
         withTimeout(5_000) { job.join() }
-        assertFalse(refreshing.value)
+        assertEquals(Tap.IDLE, tap.value)
     }
 
     @Test
     fun `自動の更新は、更新中の表示に触らない`() = runBlocking {
-        refreshing.value = true
+        tap.value = Tap.REFRESHING
         TestListenableWorkerBuilder<RefreshWorker>(context).build().doWork()
-        assertTrue(refreshing.value)
+        assertEquals(Tap.REFRESHING, tap.value)
     }
 }

@@ -19,6 +19,7 @@ import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.CircularProgressIndicator
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
@@ -56,7 +57,8 @@ private val BACKGROUND = Color(0xFF0B0B0C)
 private val CARD = Color(CARD_COLOR)
 private val PRIMARY = Color(0xFFF2F2F2)
 private val SECONDARY = Color(0xFFA3A3A8)
-private val DISABLED = Color(0xFF6A6A70)
+private val ACTIVE = Color(0xFF55555C)
+private val SUCCESS = Color(0xFF7CC68D)
 private val WARNING = Color(0xFFE8C35A)
 
 private const val MUSE_PACKAGE = "com.facebook.aura"
@@ -87,10 +89,10 @@ class UsageWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) = provideContent {
         val now by redrawnAt.collectAsState()
-        val refreshing by refreshing.collectAsState()
+        val tap by tap.collectAsState()
         val store = Store(context)
         Content(
-            buildScreen(store.settings != null, store.usage, store.fetchedAt, store.result, now, ZoneId.systemDefault(), refreshing),
+            buildScreen(store.settings != null, store.usage, store.fetchedAt, store.result, now, ZoneId.systemDefault(), tap),
         )
     }
 }
@@ -108,7 +110,7 @@ fun Content(screen: Screen) {
     val fit = fit(screen, size.width.value, size.height.value, measure)
     Box(GlanceModifier.fillMaxSize().appWidgetBackground().background(BACKGROUND).cornerRadius(26.dp), Alignment.TopEnd) {
         Body(screen, fit, measure, onTap)
-        if (!screen.opensSettings) RefreshButton(fit, screen.refreshing, onTap)
+        if (!screen.opensSettings) RefreshButton(fit, screen.tap, onTap)
     }
 }
 
@@ -117,25 +119,37 @@ fun Content(screen: Screen) {
  * 重なるカードも押せば更新なので、動きは変わらない
  */
 @Composable
-private fun RefreshButton(fit: Fit, refreshing: Boolean, onTap: Action) {
+private fun RefreshButton(fit: Fit, tap: Tap, onTap: Action) {
     val top = (OUTER_PADDING + (fit.headerHeight - BUTTON_SIZE) / 2).coerceAtLeast(0f)
     // 文字がとても大きいと見出しが2段になってボタンも下がるので、欠けないところまで広げる
     val touchHeight = maxOf(BUTTON_TOUCH, top + BUTTON_SIZE + OUTER_PADDING)
     Box(GlanceModifier.padding(top = fit.margin.dp)) {
         Box(
             GlanceModifier.width(BUTTON_TOUCH.dp).height(touchHeight.dp).clickable(onTap).padding(top = top.dp, end = OUTER_PADDING.dp)
-                .semantics { contentDescription = if (refreshing) "更新中" else "更新" },
+                .semantics { contentDescription = buttonName(tap) },
             Alignment.TopEnd,
         ) {
-            Box(GlanceModifier.size(BUTTON_SIZE.dp).background(CARD).cornerRadius((BUTTON_SIZE / 2).dp), Alignment.Center) {
-                Image(
-                    ImageProvider(R.drawable.ic_refresh), contentDescription = null, GlanceModifier.size(17.dp),
-                    colorFilter = ColorFilter.tint(ColorProvider(if (refreshing) DISABLED else PRIMARY)),
-                )
+            Box(GlanceModifier.size(BUTTON_SIZE.dp).background(if (tap == Tap.REFRESHING) ACTIVE else CARD).cornerRadius((BUTTON_SIZE / 2).dp), Alignment.Center) {
+                when (tap) {
+                    Tap.IDLE -> ButtonIcon(R.drawable.ic_refresh, PRIMARY)
+                    // ホーム画面の側で回り続けるので、描き直しは要らない
+                    Tap.REFRESHING -> CircularProgressIndicator(GlanceModifier.size(20.dp), ColorProvider(PRIMARY))
+                    Tap.DONE -> ButtonIcon(R.drawable.ic_check, SUCCESS)
+                }
             }
         }
     }
 }
+
+private fun buttonName(tap: Tap) = when (tap) {
+    Tap.IDLE -> "更新"
+    Tap.REFRESHING -> "更新中"
+    Tap.DONE -> "更新しました"
+}
+
+@Composable
+private fun ButtonIcon(icon: Int, color: Color) =
+    Image(ImageProvider(icon), contentDescription = null, GlanceModifier.size(17.dp), colorFilter = ColorFilter.tint(ColorProvider(color)))
 
 @Composable
 private fun Body(screen: Screen, fit: Fit, measure: Measure, onTap: Action) {
@@ -147,7 +161,13 @@ private fun Body(screen: Screen, fit: Fit, measure: Measure, onTap: Action) {
             .padding(horizontal = OUTER_PADDING.dp, vertical = (OUTER_PADDING + fit.margin).dp),
     ) {
         EndsView(
-            header(screen), PRIMARY, if (screen.headerWarns) WARNING else SECONDARY,
+            header(screen), PRIMARY,
+            when {
+                screen.headerWarns -> WARNING
+                screen.tap == Tap.REFRESHING -> PRIMARY
+                screen.tap == Tap.DONE && !screen.opensSettings -> SUCCESS
+                else -> SECONDARY
+            },
             spec.text, headerWidth(screen, size.width.value), measure,
             GlanceModifier.padding(start = HEADER_PADDING.dp, end = headerEndPadding(screen).dp, bottom = spec.headerGap.dp),
         )

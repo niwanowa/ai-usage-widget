@@ -17,6 +17,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,13 +37,16 @@ private const val TIMEOUT_MS = 15_000
 private const val MAX_BYTES = 64 * 1024
 
 /** 通信がすぐ終わっても、押したことが分かるように「更新中」を見せる時間 */
-private const val MIN_SHOWN_MS = 700L
+private const val MIN_SHOWN_MS = 1_000L
+
+/** 終わったことを知らせる時間。値が前と同じでも、更新できたと分かるようにする */
+private const val DONE_SHOWN_MS = 3_000L
 
 /** 描き直すたびに進める。表示中のウィジェットは、これを見て保存済みの値を読み直す */
 val redrawnAt = MutableStateFlow(Instant.now())
 
-/** 押されて更新している間だけ true。保存しないので、途中でアプリが止まっても残らない */
-val refreshing = MutableStateFlow(false)
+/** 更新ボタンの状態。保存しないので、途中でアプリが止まっても残らない */
+val tap = MutableStateFlow(Tap.IDLE)
 
 /** 自動の更新と押されての更新が重なっても、通信は1つずつにする */
 private val fetching = Mutex()
@@ -53,15 +57,7 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             refresh(applicationContext)
             return Result.success()
         }
-        try {
-            coroutineScope {
-                launch { delay(MIN_SHOWN_MS) }
-                refresh(applicationContext)
-            }
-        } finally {
-            refreshing.value = false
-            withContext(NonCancellable) { redraw(applicationContext) }
-        }
+        refreshByTap(applicationContext)
         return Result.success()
     }
 
@@ -83,7 +79,8 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
         /** 更新している間に押されても、何もしない */
         suspend fun onTap(context: Context) {
-            if (!refreshing.compareAndSet(expect = false, update = true)) return
+            val before = tap.getAndUpdate { Tap.REFRESHING }
+            if (before == Tap.REFRESHING) return
             val request = OneTimeWorkRequestBuilder<RefreshWorker>()
                 .setInputData(workDataOf(TAPPED to true))
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -92,12 +89,35 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             try {
                 WorkManager.getInstance(context).enqueueUniqueWork(TAPPED, ExistingWorkPolicy.REPLACE, request)
             } catch (e: RuntimeException) {
-                refreshing.value = false
+                tap.value = Tap.IDLE
                 throw e
             }
             // 登録できていれば、ここで失敗しても RefreshWorker が「更新中…」を消す
             redraw(context)
         }
+    }
+}
+
+/** 押されての更新。「更新中」から「更新しました」（失敗ならその表示）まで進め、終わったら普段の表示に戻す */
+internal suspend fun refreshByTap(context: Context, work: suspend () -> FetchResult? = { refresh(context) }) {
+    // 途中で止められてやり直すときは、IDLE に戻っている
+    tap.value = Tap.REFRESHING
+    var done = false
+    try {
+        val result = coroutineScope {
+            launch { delay(MIN_SHOWN_MS) }
+            work()
+        }
+        if (result == FetchResult.OK) {
+            done = true
+            tap.value = Tap.DONE
+            redraw(context)
+            delay(DONE_SHOWN_MS)
+        }
+    } finally {
+        // DONE の間にまた押されると、この回は止められ、次の回のために REFRESHING になっている。それは消さない
+        if (done) tap.compareAndSet(Tap.DONE, Tap.IDLE) else tap.value = Tap.IDLE
+        withContext(NonCancellable) { redraw(context) }
     }
 }
 

@@ -215,7 +215,7 @@ class RenderTest {
 
     /** 読み上げの名前は中の View に付くので、クリックを受ける親を返す */
     private fun findButton(view: View): View? =
-        if (view.contentDescription in listOf("更新", "更新中")) generateSequence(view) { it.parent as? View }.first { it.hasOnClickListeners() }
+        if (view.contentDescription in listOf("更新", "更新中", "更新しました")) generateSequence(view) { it.parent as? View }.first { it.hasOnClickListeners() }
         else (view as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { findButton(g.getChildAt(it)) } }
 
     private fun icon(view: View): ImageView =
@@ -230,7 +230,8 @@ class RenderTest {
         RuntimeEnvironment.setFontScale(0.9f)
         val states = listOf(
             "normal" to screen(now = NOW + Duration.ofMinutes(5)),
-            "refreshing" to screen(now = NOW + Duration.ofMinutes(5), refreshing = true),
+            "refreshing" to screen(now = NOW + Duration.ofMinutes(5), tap = Tap.REFRESHING),
+            "done" to screen(now = NOW + Duration.ofMinutes(5), tap = Tap.DONE),
             "failed" to screen(now = NOW + Duration.ofMinutes(20), result = FetchResult.FAILED),
         )
         val cardHeights = states.map { (name, screen) ->

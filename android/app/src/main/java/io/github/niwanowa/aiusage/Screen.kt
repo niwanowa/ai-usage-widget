@@ -19,11 +19,14 @@ enum class Service(val id: String, val title: String, val color: Int) {
 /** 直前の取得の結果。FAILED は圏外や Worker の不調で、前の値のまま見せる */
 enum class FetchResult { OK, FAILED, BAD_KEY }
 
+/** 更新ボタンの状態。DONE は終わったことを知らせる間だけ */
+enum class Tap { IDLE, REFRESHING, DONE }
+
 data class Screen(
     val header: String,
     val headerWarns: Boolean,
     val opensSettings: Boolean,
-    val refreshing: Boolean,
+    val tap: Tap,
     val cards: List<Card>,
 )
 
@@ -66,14 +69,15 @@ fun buildScreen(
     result: FetchResult,
     now: Instant,
     zone: ZoneId,
-    refreshing: Boolean = false,
+    tap: Tap = Tap.IDLE,
 ): Screen {
     val header = when {
         !configured -> "タップして設定"
         result == FetchResult.BAD_KEY -> "鍵が違います"
-        refreshing -> "更新中…"
+        tap == Tap.REFRESHING -> "更新中…"
         fetchedAt == null -> if (result == FetchResult.FAILED) "読み込めません" else "読み込み中"
         result == FetchResult.FAILED -> "更新失敗(最終 ${clock(fetchedAt, now, zone)})"
+        tap == Tap.DONE -> "更新しました " + clock(fetchedAt, now, zone)
         else -> "最終更新 " + clock(fetchedAt, now, zone)
     }
     val needsSettings = !configured || result == FetchResult.BAD_KEY
@@ -81,9 +85,9 @@ fun buildScreen(
     val pcStopped = usage?.pcReceivedAt?.let { Duration.between(it, usage.serverNow) > PC_STOPPED } ?: false
     return Screen(
         header = header,
-        headerWarns = needsSettings || (result == FetchResult.FAILED && !refreshing),
+        headerWarns = needsSettings || (result == FetchResult.FAILED && tap != Tap.REFRESHING),
         opensSettings = needsSettings,
-        refreshing = refreshing,
+        tap = tap,
         cards = if (usage == null) {
             emptyList()
         } else {
