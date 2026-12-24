@@ -87,7 +87,8 @@ fun buildScreen(
         header = header,
         headerWarns = needsSettings || (result == FetchResult.FAILED && tap != Tap.REFRESHING),
         opensSettings = needsSettings,
-        tap = tap,
+        // 完了を知らせている間に自動の更新が失敗したら、失敗のほうを見せる
+        tap = if (tap == Tap.DONE && result != FetchResult.OK) Tap.IDLE else tap,
         cards = if (usage == null) {
             emptyList()
         } else {

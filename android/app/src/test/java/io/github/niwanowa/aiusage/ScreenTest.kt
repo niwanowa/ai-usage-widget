@@ -172,6 +172,7 @@ class ScreenTest {
         val failed = screen(result = FetchResult.FAILED, tap = Tap.DONE)
         assertEquals("更新失敗(最終 9:00)", failed.header)
         assertTrue(failed.headerWarns)
+        assertEquals("失敗と ✓ を一緒に出さない", Tap.IDLE, failed.tap)
     }
 
     @Test
