@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.niwanowa.aiusage"
         minSdk = 31
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
     if (keystore != null) {
         signingConfigs.create("release") {
@@ -29,7 +29,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
         }
     }
@@ -38,6 +38,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions.unitTests.isIncludeAndroidResources = true
+}
+
+// 縮小で消えると、クラッシュせずにタップだけが効かなくなる。単体テストは縮小前のコードで動くので、ここで止める
+tasks.matching { it.name == "minifyReleaseWithR8" }.configureEach {
+    val seeds = layout.buildDirectory.file("outputs/mapping/release/seeds.txt")
+    doLast {
+        val constructor = "io.github.niwanowa.aiusage.RefreshAction: RefreshAction()"
+        if (constructor !in seeds.get().asFile.readLines()) throw GradleException("R8 が RefreshAction のコンストラクターを消しています")
+    }
 }
 
 dependencies {

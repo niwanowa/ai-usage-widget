@@ -46,8 +46,8 @@ internal fun screen(
     result: FetchResult = FetchResult.OK,
     configured: Boolean = true,
     fetchedAt: Instant? = NOW,
-    refreshing: Boolean = false,
-) = buildScreen(configured, usage, fetchedAt, result, now, TOKYO, refreshing)
+    tap: Tap = Tap.IDLE,
+) = buildScreen(configured, usage, fetchedAt, result, now, TOKYO, tap)
 
 class ScreenTest {
     private fun card(service: Service, screen: Screen = screen()) = screen.cards.single { it.service == service }
@@ -166,16 +166,26 @@ class ScreenTest {
     }
 
     @Test
+    fun `更新が終わったら、値が同じでも終わったと分かるようにする`() {
+        assertEquals("更新しました 9:00", screen(tap = Tap.DONE).header)
+        assertEquals(screen().cards, screen(tap = Tap.DONE).cards)
+        val failed = screen(result = FetchResult.FAILED, tap = Tap.DONE)
+        assertEquals("更新失敗(最終 9:00)", failed.header)
+        assertTrue(failed.headerWarns)
+        assertEquals("失敗と ✓ を一緒に出さない", Tap.IDLE, failed.tap)
+    }
+
+    @Test
     fun `更新中は見出しだけを変え、値の古さはそのまま出す`() {
         val later = NOW + Duration.ofMinutes(10)
         for (result in listOf(FetchResult.OK, FetchResult.FAILED)) {
-            val screen = screen(now = later, result = result, refreshing = true)
+            val screen = screen(now = later, result = result, tap = Tap.REFRESHING)
             assertEquals("更新中…", screen.header)
             assertFalse(screen.headerWarns)
             assertEquals(screen(now = later).cards, screen.cards)
         }
-        assertEquals("タップして設定", screen(usage = null, configured = false, fetchedAt = null, refreshing = true).header)
-        assertEquals("鍵が違います", screen(result = FetchResult.BAD_KEY, refreshing = true).header)
+        assertEquals("タップして設定", screen(usage = null, configured = false, fetchedAt = null, tap = Tap.REFRESHING).header)
+        assertEquals("鍵が違います", screen(result = FetchResult.BAD_KEY, tap = Tap.REFRESHING).header)
     }
 
     @Test
