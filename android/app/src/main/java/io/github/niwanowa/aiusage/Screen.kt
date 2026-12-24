@@ -19,7 +19,13 @@ enum class Service(val id: String, val title: String, val color: Int) {
 /** 直前の取得の結果。FAILED は圏外や Worker の不調で、前の値のまま見せる */
 enum class FetchResult { OK, FAILED, BAD_KEY }
 
-data class Screen(val header: String, val headerWarns: Boolean, val opensSettings: Boolean, val cards: List<Card>)
+data class Screen(
+    val header: String,
+    val headerWarns: Boolean,
+    val opensSettings: Boolean,
+    val refreshing: Boolean,
+    val cards: List<Card>,
+)
 
 data class Card(
     val service: Service,
@@ -60,11 +66,14 @@ fun buildScreen(
     result: FetchResult,
     now: Instant,
     zone: ZoneId,
+    refreshing: Boolean = false,
 ): Screen {
     val header = when {
         !configured -> "タップして設定"
+        refreshing -> "更新中…"
         result == FetchResult.BAD_KEY -> "鍵が違います"
         fetchedAt == null -> if (result == FetchResult.FAILED) "読み込めません" else "読み込み中"
+        result == FetchResult.FAILED -> "更新失敗(最終 ${clock(fetchedAt, now, zone)})"
         else -> "最終更新 " + clock(fetchedAt, now, zone)
     }
     val needsSettings = !configured || result == FetchResult.BAD_KEY
@@ -72,8 +81,9 @@ fun buildScreen(
     val pcStopped = usage?.pcReceivedAt?.let { Duration.between(it, usage.serverNow) > PC_STOPPED } ?: false
     return Screen(
         header = header,
-        headerWarns = needsSettings,
+        headerWarns = needsSettings || (result == FetchResult.FAILED && !refreshing),
         opensSettings = needsSettings,
+        refreshing = refreshing,
         cards = if (usage == null) {
             emptyList()
         } else {

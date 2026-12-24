@@ -9,12 +9,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -40,6 +42,9 @@ import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
+import androidx.glance.layout.width
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
@@ -51,6 +56,7 @@ private val BACKGROUND = Color(0xFF0B0B0C)
 private val CARD = Color(CARD_COLOR)
 private val PRIMARY = Color(0xFFF2F2F2)
 private val SECONDARY = Color(0xFFA3A3A8)
+private val DISABLED = Color(0xFF6A6A70)
 private val WARNING = Color(0xFFE8C35A)
 
 private const val MUSE_PACKAGE = "com.facebook.aura"
@@ -72,7 +78,7 @@ class UsageWidgetReceiver : GlanceAppWidgetReceiver() {
 
 class RefreshAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) =
-        RefreshWorker.runNow(context)
+        RefreshWorker.onTap(context)
 }
 
 class UsageWidget : GlanceAppWidget() {
@@ -81,9 +87,10 @@ class UsageWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) = provideContent {
         val now by redrawnAt.collectAsState()
+        val refreshing by refreshing.collectAsState()
         val store = Store(context)
         Content(
-            buildScreen(store.settings != null, store.usage, store.fetchedAt, store.result, now, ZoneId.systemDefault()),
+            buildScreen(store.settings != null, store.usage, store.fetchedAt, store.result, now, ZoneId.systemDefault(), refreshing),
         )
     }
 }
@@ -99,15 +106,50 @@ fun Content(screen: Screen) {
     val size = LocalSize.current
     val measure = Measure(context)
     val fit = fit(screen, size.width.value, size.height.value, measure)
+    Box(GlanceModifier.fillMaxSize().appWidgetBackground().background(BACKGROUND).cornerRadius(26.dp), Alignment.TopEnd) {
+        Body(screen, fit, measure, onTap)
+        if (!screen.opensSettings) RefreshButton(fit, screen.refreshing, onTap)
+    }
+}
+
+/**
+ * 見出しの右端の更新ボタン。押せる範囲は見た目より広く、下のカードに少し重なる。
+ * 重なるカードも押せば更新なので、動きは変わらない
+ */
+@Composable
+private fun RefreshButton(fit: Fit, refreshing: Boolean, onTap: Action) {
+    val top = (OUTER_PADDING + (fit.headerHeight - BUTTON_SIZE) / 2).coerceAtLeast(0f)
+    // 文字がとても大きいと見出しが2段になってボタンも下がるので、欠けないところまで広げる
+    val touchHeight = maxOf(BUTTON_TOUCH, top + BUTTON_SIZE + OUTER_PADDING)
+    Box(GlanceModifier.padding(top = fit.margin.dp)) {
+        Box(
+            GlanceModifier.width(BUTTON_TOUCH.dp).height(touchHeight.dp).clickable(onTap).padding(top = top.dp, end = OUTER_PADDING.dp)
+                .semantics { contentDescription = if (refreshing) "更新中" else "更新" },
+            Alignment.TopEnd,
+        ) {
+            Box(GlanceModifier.size(BUTTON_SIZE.dp).background(CARD).cornerRadius((BUTTON_SIZE / 2).dp), Alignment.Center) {
+                Image(
+                    ImageProvider(R.drawable.ic_refresh), contentDescription = null, GlanceModifier.size(17.dp),
+                    colorFilter = ColorFilter.tint(ColorProvider(if (refreshing) DISABLED else PRIMARY)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Body(screen: Screen, fit: Fit, measure: Measure, onTap: Action) {
+    val context = LocalContext.current
+    val size = LocalSize.current
     val spec = fit.spec
     Column(
-        GlanceModifier.fillMaxSize().appWidgetBackground().background(BACKGROUND).cornerRadius(26.dp).clickable(onTap)
+        GlanceModifier.fillMaxSize().clickable(onTap)
             .padding(horizontal = OUTER_PADDING.dp, vertical = (OUTER_PADDING + fit.margin).dp),
     ) {
         EndsView(
             header(screen), PRIMARY, if (screen.headerWarns) WARNING else SECONDARY,
-            spec.text, size.width.value - (OUTER_PADDING + HEADER_PADDING) * 2, measure,
-            GlanceModifier.padding(start = HEADER_PADDING.dp, end = HEADER_PADDING.dp, bottom = spec.headerGap.dp),
+            spec.text, headerWidth(screen, size.width.value), measure,
+            GlanceModifier.padding(start = HEADER_PADDING.dp, end = headerEndPadding(screen).dp, bottom = spec.headerGap.dp),
         )
         LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight()) {
             itemsIndexed(screen.cards, itemId = { _, card -> card.service.ordinal.toLong() }) { i, card ->

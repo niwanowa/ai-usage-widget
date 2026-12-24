@@ -13,12 +13,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
 
-private const val FULL = """{"v":1,"now":"2030-01-10T00:00:00.000Z",
+internal const val FULL = """{"v":1,"now":"2030-01-10T00:00:00.000Z",
 "pc":{"receivedAt":"2030-01-09T23:57:00.000Z","services":{
 "claude":{"checkedAt":"2030-01-09T23:50:00.000Z","windows":[{"id":"5h","used":6.77,"resetsAt":null},{"id":"weekly","used":42,"resetsAt":"2030-01-14T05:00:00.000Z"}]}}},
 "muse":{"receivedAt":"2030-01-09T23:00:00.000Z","used":4,"resetsAt":"2030-01-12T20:00:00.000Z","extraTokensLeft":2000000000,"extraUsed":null}}"""
 
-private class FakeConnection(url: URL, val status: Int, val body: String) : HttpURLConnection(url) {
+internal class FakeConnection(url: URL, val status: Int, val body: String) : HttpURLConnection(url) {
     override fun connect() = Unit
     override fun disconnect() = Unit
     override fun usingProxy() = false
