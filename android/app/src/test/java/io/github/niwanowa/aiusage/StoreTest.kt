@@ -1,5 +1,6 @@
 package io.github.niwanowa.aiusage
 
+import android.annotation.SuppressLint
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
@@ -9,6 +10,24 @@ import android.os.Bundle
 import android.util.SizeF
 import android.view.View
 import android.view.ViewGroup
+import androidx.work.impl.WorkManagerImpl
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.Key
+import java.security.KeyStoreSpi
+import java.security.Provider
+import java.security.SecureRandom
+import java.security.Security
+import java.security.cert.Certificate
+import java.security.spec.AlgorithmParameterSpec
+import java.time.Instant
+import java.util.Collections
+import java.util.Date
+import java.util.Enumeration
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.KeyGeneratorSpi
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,23 +47,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.io.InputStream
-import java.io.OutputStream
-import java.security.Key
-import java.security.KeyStoreSpi
-import java.security.Provider
-import java.security.SecureRandom
-import java.security.Security
-import java.security.cert.Certificate
-import java.security.spec.AlgorithmParameterSpec
-import java.time.Instant
-import java.util.Collections
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.Date
-import java.util.Enumeration
-import javax.crypto.KeyGeneratorSpi
-import javax.crypto.SecretKey
-import javax.crypto.spec.SecretKeySpec
 
 private var storedKey: SecretKey? = null
 
@@ -101,9 +103,11 @@ class StoreTest {
         tap.value = Tap.IDLE
     }
 
-    /** WorkManager を用意していないので、描画を WorkManager に任せていると失敗する */
+    /** WorkManager がないので、描画を WorkManager に任せていると失敗する */
+    @SuppressLint("RestrictedApi")
     @Test
     fun `押されての更新の経過を、その場でホーム画面に描く`() = runBlocking {
+        WorkManagerImpl.setDelegate(null)
         Store(context).settings = settings
         Store(context).saveUsage(FULL, Instant.now())
         val manager = AppWidgetManager.getInstance(context)

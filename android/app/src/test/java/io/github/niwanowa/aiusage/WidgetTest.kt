@@ -27,7 +27,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.TimeUnit
 
@@ -128,6 +130,18 @@ class WidgetTest {
         assertEquals(1, works("tapped").size)
         job.cancelAndJoin()
         assertEquals(Tap.REFRESHING, tap.value)
+    }
+
+    /** 情報の取れないウィジェットは、Glance が例外を投げる */
+    @Test
+    fun `描けないウィジェットがあっても、更新を最後まで進めて元に戻す`() = runBlocking {
+        val shadow = shadowOf(AppWidgetManager.getInstance(context))
+        shadow.createWidget(UsageWidgetReceiver::class.java, android.R.layout.simple_list_item_1)
+        var worked = false
+        refreshByTap(context) { FetchResult.OK.also { worked = true } }
+        assertTrue(worked)
+        assertEquals(Tap.IDLE, tap.value)
+        assertTrue(ShadowLog.getLogsForTag("UsageWidget").isNotEmpty())
     }
 
     @Test

@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
+import android.util.Log
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.compose
 import androidx.work.CoroutineWorker
@@ -15,6 +16,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -50,6 +52,9 @@ val redrawnAt = MutableStateFlow(Instant.now())
 
 /** 更新ボタンの状態。保存しないので、途中でアプリが止まっても残らない */
 val tap = MutableStateFlow(Tap.IDLE)
+
+/** 描いている途中で状態が変わっても、古い絵が後から出て残らないように、1つずつ描く */
+private val drawing = Mutex()
 
 /** 自動の更新と押されての更新が重なっても、通信は1つずつにする */
 private val fetching = Mutex()
@@ -103,10 +108,10 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
 /** 押されての更新。「更新中」から「更新しました」（失敗ならその表示）まで進め、終わったら普段の表示に戻す */
 internal suspend fun refreshByTap(context: Context, work: suspend () -> FetchResult? = { refresh(context) }) {
-    // 途中で止められてやり直すときは、IDLE に戻っている
-    if (tap.getAndUpdate { Tap.REFRESHING } != Tap.REFRESHING) redraw(context)
     var done = false
     try {
+        // 途中で止められてやり直すときは、IDLE に戻っている
+        if (tap.getAndUpdate { Tap.REFRESHING } != Tap.REFRESHING) redraw(context)
         val result = coroutineScope {
             launch { delay(MIN_SHOWN_MS) }
             work()
@@ -128,12 +133,19 @@ internal suspend fun refreshByTap(context: Context, work: suspend () -> FetchRes
  * いまの状態をその場で描く。updateAll は描画を WorkManager の別の仕事に任せるので、
  * その仕事がシステムに止められていると数秒から数分遅れ、「更新中…」が出ないまま終わる
  */
-private suspend fun redraw(context: Context) {
+private suspend fun redraw(context: Context) = drawing.withLock {
     redrawnAt.value = Instant.now()
     val manager = AppWidgetManager.getInstance(context)
     for (id in manager.getAppWidgetIds(ComponentName(context, UsageWidgetReceiver::class.java))) {
-        val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(id)
-        manager.updateAppWidget(id, UsageWidget().compose(context, glanceId, manager.getAppWidgetOptions(id)))
+        try {
+            val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(id)
+            manager.updateAppWidget(id, UsageWidget().compose(context, glanceId, manager.getAppWidgetOptions(id)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 直前に消されたウィジェットなど。描けなくても、更新とほかのウィジェットは続ける
+            Log.w("UsageWidget", "描画できません", e)
+        }
     }
 }
 
