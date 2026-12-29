@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
 enum class Service(val id: String, val title: String, val color: Int) {
     CLAUDE("claude", "Claude", 0xFFC96F50.toInt()),
     GROK("grok", "Grok", 0xFF9A9A9A.toInt()),
-    NEON("neon", "Neon", 0xFF8472C4.toInt()),
+    NEON("neon", "Gemini", 0xFF8472C4.toInt()),
     MUSE("muse", "muse", 0xFF2F80ED.toInt()),
 }
 

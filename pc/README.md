@@ -1,6 +1,6 @@
 # PC からの送信
 
-Claude・Neon・Grok の使用量を15分ごとに取り、Worker へ送る。Windows と Node.js 24.2 以上で動く。
+Claude・Gemini・Grok の使用量を15分ごとに取り、Worker へ送る。Windows と Node.js 24.2 以上で動く。
 
 送るのは、使用率、リセット時刻、枠の種類、取得時刻だけ。
 
@@ -11,7 +11,7 @@ Claude・Neon・Grok の使用量を15分ごとに取り、Worker へ送る。Wi
 | サービス | 取り方 |
 |---|---|
 | Claude | Agent SDK の使用量取得を、インストール済みの `claude` で動かす |
-| Neon | `agy usage --json` |
+| Gemini（ログと送信データでは `neon`） | `agy usage --json` |
 | Grok | `grok agent stdio` の `x.ai/billing` |
 
 - どれもログイン済みのツールを使う。ログイン情報はツールが管理し、このスクリプトは読まない
