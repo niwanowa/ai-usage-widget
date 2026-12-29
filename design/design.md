@@ -39,7 +39,7 @@ Worker は最新の値だけを持ち、履歴は残さない。`pc` と `muse` 
 
 | パス | 使う鍵 | できること |
 |---|---|---|
-| `POST /v1/pc` | `PC_WRITE_KEY` | claude・neon・grok の書き込み |
+| `POST /v1/pc` | `PC_WRITE_KEY` | claude・neon（Gemini の枠）・grok の書き込み |
 | `POST /v1/muse` | `MUSE_WRITE_KEY` | muse の書き込みだけ |
 | `GET /v1/usage` | `READ_KEY` | 読み取りだけ |
 
