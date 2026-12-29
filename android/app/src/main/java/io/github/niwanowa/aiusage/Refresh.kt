@@ -1,8 +1,11 @@
 package io.github.niwanowa.aiusage
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
-import androidx.glance.appwidget.updateAll
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.compose
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -101,7 +104,7 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 /** 押されての更新。「更新中」から「更新しました」（失敗ならその表示）まで進め、終わったら普段の表示に戻す */
 internal suspend fun refreshByTap(context: Context, work: suspend () -> FetchResult? = { refresh(context) }) {
     // 途中で止められてやり直すときは、IDLE に戻っている
-    tap.value = Tap.REFRESHING
+    if (tap.getAndUpdate { Tap.REFRESHING } != Tap.REFRESHING) redraw(context)
     var done = false
     try {
         val result = coroutineScope {
@@ -121,9 +124,17 @@ internal suspend fun refreshByTap(context: Context, work: suspend () -> FetchRes
     }
 }
 
+/**
+ * いまの状態をその場で描く。updateAll は描画を WorkManager の別の仕事に任せるので、
+ * その仕事がシステムに止められていると数秒から数分遅れ、「更新中…」が出ないまま終わる
+ */
 private suspend fun redraw(context: Context) {
     redrawnAt.value = Instant.now()
-    UsageWidget().updateAll(context)
+    val manager = AppWidgetManager.getInstance(context)
+    for (id in manager.getAppWidgetIds(ComponentName(context, UsageWidgetReceiver::class.java))) {
+        val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(id)
+        manager.updateAppWidget(id, UsageWidget().compose(context, glanceId, manager.getAppWidgetOptions(id)))
+    }
 }
 
 suspend fun refresh(context: Context, open: (URL) -> HttpURLConnection = ::connect): FetchResult? = fetching.withLock {

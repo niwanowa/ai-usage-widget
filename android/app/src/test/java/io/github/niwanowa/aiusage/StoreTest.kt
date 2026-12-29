@@ -1,11 +1,22 @@
 package io.github.niwanowa.aiusage
 
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.Bundle
+import android.util.SizeF
+import android.view.View
+import android.view.ViewGroup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,7 +96,37 @@ class StoreTest {
     }
 
     @After
-    fun tearDown() = Security.removeProvider("AndroidKeyStore")
+    fun tearDown() {
+        Security.removeProvider("AndroidKeyStore")
+        tap.value = Tap.IDLE
+    }
+
+    /** WorkManager を用意していないので、描画を WorkManager に任せていると失敗する */
+    @Test
+    fun `押されての更新の経過を、その場でホーム画面に描く`() = runBlocking {
+        Store(context).settings = settings
+        Store(context).saveUsage(FULL, Instant.now())
+        val manager = AppWidgetManager.getInstance(context)
+        val id = 1
+        shadowOf(manager).addBoundWidget(id, AppWidgetProviderInfo().apply { provider = ComponentName(context, UsageWidgetReceiver::class.java) })
+        manager.updateAppWidgetOptions(id, Bundle().apply {
+            putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(SizeF(401f, 707f)))
+        })
+        fun names(view: View): List<String> = listOfNotNull(view.contentDescription?.toString()) +
+            ((view as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { names(g.getChildAt(it)) } } ?: emptyList())
+        fun shown() = names(shadowOf(manager).getViewFor(id)).single { it.startsWith("更新") }
+
+        val seen = mutableListOf<String>()
+        val job = launch { refreshByTap(context) { FetchResult.OK.also { seen += shown() } } }
+        withTimeout(10_000) {
+            tap.first { it == Tap.DONE }
+            while (shown() == "更新中") delay(20)
+        }
+        seen += shown()
+        job.join()
+        seen += shown()
+        assertEquals(listOf("更新中", "更新しました", "更新"), seen)
+    }
 
     @Test
     fun `設定を暗号化して保存し、読み戻す`() {
