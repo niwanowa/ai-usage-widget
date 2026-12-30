@@ -250,6 +250,32 @@ class RenderTest {
         assertEquals("状態が変わってもカードの高さを変えない", 1, cardHeights.toSet().size)
     }
 
+    /** ホーム画面は、作りの違う画面が来ても前の部品を使い回す（reapply）。それでも、新しく作った画面と同じになる */
+    @Test
+    @Config(qualifiers = "ja-rJP-w420dp-h1600dp-300dpi")
+    fun `続けて描いても、前の画面が残らない`() {
+        val notConfigured = screen(usage = null, configured = false, fetchedAt = null)
+        val screens = listOf(
+            "not-configured" to notConfigured, "normal" to screen(), "refreshing" to screen(tap = Tap.REFRESHING), "done" to screen(tap = Tap.DONE),
+            "normal" to screen(), "not-arrived" to screen(mockUsage().copy(muse = null)), "bad-key" to screen(result = FetchResult.BAD_KEY),
+            "reset" to reset, "not-configured" to notConfigured,
+        )
+        fun clickable(view: View): List<Boolean> =
+            listOf(view.hasOnClickListeners()) + ((view as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { clickable(g.getChildAt(it)) } } ?: emptyList())
+        fun image(name: String) = File("build/widget/$name.png").readBytes()
+
+        val reused = show("reused", screens.first().second, 707, 401) as ViewGroup
+        for ((name, screen) in screens.drop(1)) {
+            val views = runBlocking { ScreenWidget(screen).compose(reused.context, size = DpSize(401.dp, 707.dp)) }
+            views.reapply(reused.context, reused.getChildAt(0))
+            capture("reused", reused.context as Activity, reused)
+            val fresh = show("fresh", screen, 707, 401)
+            assertEquals(name, texts(fresh).map { it.text.toString() }, texts(reused).map { it.text.toString() })
+            assertEquals(name, clickable(fresh), clickable(reused))
+            assertTrue("$name の見た目", image("fresh").contentEquals(image("reused")))
+        }
+    }
+
     @Test
     fun `更新ボタンを押すと更新する`() {
         val view = show("tap", screen())

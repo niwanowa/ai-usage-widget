@@ -1,22 +1,16 @@
 package io.github.niwanowa.aiusage
 
+import android.annotation.SuppressLint
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.runBlocking
-import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Before
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
+import android.os.Bundle
+import android.util.SizeF
+import android.view.View
+import android.view.ViewGroup
+import androidx.work.impl.WorkManagerImpl
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.Key
@@ -28,12 +22,31 @@ import java.security.cert.Certificate
 import java.security.spec.AlgorithmParameterSpec
 import java.time.Instant
 import java.util.Collections
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.Date
 import java.util.Enumeration
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGeneratorSpi
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 private var storedKey: SecretKey? = null
 
@@ -85,7 +98,39 @@ class StoreTest {
     }
 
     @After
-    fun tearDown() = Security.removeProvider("AndroidKeyStore")
+    fun tearDown() {
+        Security.removeProvider("AndroidKeyStore")
+        tap.value = Tap.IDLE
+    }
+
+    /** WorkManager がないので、描画を WorkManager に任せていると失敗する */
+    @SuppressLint("RestrictedApi")
+    @Test
+    fun `押されての更新の経過を、その場でホーム画面に描く`() = runBlocking {
+        WorkManagerImpl.setDelegate(null)
+        Store(context).settings = settings
+        Store(context).saveUsage(FULL, Instant.now())
+        val manager = AppWidgetManager.getInstance(context)
+        val id = 1
+        shadowOf(manager).addBoundWidget(id, AppWidgetProviderInfo().apply { provider = ComponentName(context, UsageWidgetReceiver::class.java) })
+        manager.updateAppWidgetOptions(id, Bundle().apply {
+            putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(SizeF(401f, 707f)))
+        })
+        fun names(view: View): List<String> = listOfNotNull(view.contentDescription?.toString()) +
+            ((view as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { names(g.getChildAt(it)) } } ?: emptyList())
+        fun shown() = names(shadowOf(manager).getViewFor(id)).single { it.startsWith("更新") }
+
+        val seen = mutableListOf<String>()
+        val job = launch { refreshByTap(context) { FetchResult.OK.also { seen += shown() } } }
+        withTimeout(10_000) {
+            tap.first { it == Tap.DONE }
+            while (shown() == "更新中") delay(20)
+        }
+        seen += shown()
+        job.join()
+        seen += shown()
+        assertEquals(listOf("更新中", "更新しました", "更新"), seen)
+    }
 
     @Test
     fun `設定を暗号化して保存し、読み戻す`() {

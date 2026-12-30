@@ -1,7 +1,13 @@
 package io.github.niwanowa.aiusage
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.Build
+import android.util.Log
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.updateAll
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -12,6 +18,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -22,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -42,11 +50,17 @@ private const val MIN_SHOWN_MS = 1_000L
 /** 終わったことを知らせる時間。値が前と同じでも、更新できたと分かるようにする */
 private const val DONE_SHOWN_MS = 3_000L
 
+/** 描画が終わらないときに、更新ごと止まらないように打ち切る時間 */
+private const val DRAW_TIMEOUT_MS = 10_000L
+
 /** 描き直すたびに進める。表示中のウィジェットは、これを見て保存済みの値を読み直す */
 val redrawnAt = MutableStateFlow(Instant.now())
 
 /** 更新ボタンの状態。保存しないので、途中でアプリが止まっても残らない */
 val tap = MutableStateFlow(Tap.IDLE)
+
+/** 描いている途中で状態が変わっても、古い絵が後から出て残らないように、1つずつ描く */
+private val drawing = Mutex()
 
 /** 自動の更新と押されての更新が重なっても、通信は1つずつにする */
 private val fetching = Mutex()
@@ -100,10 +114,10 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
 /** 押されての更新。「更新中」から「更新しました」（失敗ならその表示）まで進め、終わったら普段の表示に戻す */
 internal suspend fun refreshByTap(context: Context, work: suspend () -> FetchResult? = { refresh(context) }) {
-    // 途中で止められてやり直すときは、IDLE に戻っている
-    tap.value = Tap.REFRESHING
     var done = false
     try {
+        // 途中で止められてやり直すときは、IDLE に戻っている
+        if (tap.getAndUpdate { Tap.REFRESHING } != Tap.REFRESHING) redraw(context)
         val result = coroutineScope {
             launch { delay(MIN_SHOWN_MS) }
             work()
@@ -121,9 +135,27 @@ internal suspend fun refreshByTap(context: Context, work: suspend () -> FetchRes
     }
 }
 
-private suspend fun redraw(context: Context) {
+/**
+ * いまの状態をその場で描く。updateAll は描画を WorkManager の別の仕事に任せるので、
+ * その仕事がシステムに止められていると数秒から数分遅れ、「更新中…」が出ないまま終わる
+ */
+private suspend fun redraw(context: Context) = drawing.withLock {
     redrawnAt.value = Instant.now()
-    UsageWidget().updateAll(context)
+    // Android 12 の Glance は、作りの違う画面をレイアウトの番号でしか見分けない。compose では番号が重なることがあり、前の部品が残る
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@withLock UsageWidget().updateAll(context)
+    val manager = AppWidgetManager.getInstance(context)
+    for (id in manager.getAppWidgetIds(ComponentName(context, UsageWidgetReceiver::class.java))) {
+        try {
+            val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(id)
+            val views = withTimeoutOrNull(DRAW_TIMEOUT_MS) { UsageWidget().compose(context, glanceId, manager.getAppWidgetOptions(id)) }
+            if (views != null) manager.updateAppWidget(id, views) else Log.w("UsageWidget", "描画が終わりません")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 直前に消されたウィジェットなど。描けなくても、更新とほかのウィジェットは続ける
+            Log.w("UsageWidget", "描画できません", e)
+        }
+    }
 }
 
 suspend fun refresh(context: Context, open: (URL) -> HttpURLConnection = ::connect): FetchResult? = fetching.withLock {
