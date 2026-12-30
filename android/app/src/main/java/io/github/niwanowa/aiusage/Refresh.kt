@@ -4,9 +4,11 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.Build
 import android.util.Log
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.compose
+import androidx.glance.appwidget.updateAll
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -27,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -46,6 +49,9 @@ private const val MIN_SHOWN_MS = 1_000L
 
 /** 終わったことを知らせる時間。値が前と同じでも、更新できたと分かるようにする */
 private const val DONE_SHOWN_MS = 3_000L
+
+/** 描画が終わらないときに、更新ごと止まらないように打ち切る時間 */
+private const val DRAW_TIMEOUT_MS = 10_000L
 
 /** 描き直すたびに進める。表示中のウィジェットは、これを見て保存済みの値を読み直す */
 val redrawnAt = MutableStateFlow(Instant.now())
@@ -135,11 +141,14 @@ internal suspend fun refreshByTap(context: Context, work: suspend () -> FetchRes
  */
 private suspend fun redraw(context: Context) = drawing.withLock {
     redrawnAt.value = Instant.now()
+    // Android 12 の Glance は、作りの違う画面をレイアウトの番号でしか見分けない。compose では番号が重なることがあり、前の部品が残る
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@withLock UsageWidget().updateAll(context)
     val manager = AppWidgetManager.getInstance(context)
     for (id in manager.getAppWidgetIds(ComponentName(context, UsageWidgetReceiver::class.java))) {
         try {
             val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(id)
-            manager.updateAppWidget(id, UsageWidget().compose(context, glanceId, manager.getAppWidgetOptions(id)))
+            val views = withTimeoutOrNull(DRAW_TIMEOUT_MS) { UsageWidget().compose(context, glanceId, manager.getAppWidgetOptions(id)) }
+            if (views != null) manager.updateAppWidget(id, views) else Log.w("UsageWidget", "描画が終わりません")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
